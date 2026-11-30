@@ -10,6 +10,7 @@
 //                 <script src="../../../tools/longform/kit.js"></script><script src="scene.js"></script>
 //   scene.js      장면을 쌓고 끝에서 kitDone() — 장면을 넣고 효과음 목록(data-sfx)과 키프레임을 채운다.
 //   narration.md  나레이션 대본 (쇼츠와 같은 표). 아래 자막은 대본 글을 capOf(시작, 끝, 글)로 따로 넣는다.
+// 녹화 전에: node tools/longform/caplist.mjs <motion.html> → caplist.txt(자막 조각 목록)를 사람에게 보여 주고, 어색한 곳은 caps.js 글에 `|`
 // 만드는 순서: node tools/motion/record.mjs <motion.html> → node tools/longform/captimes.mjs <motion.html> (자막 조각 시각)
 //   → record.mjs 한 번 더 (읽은 음성은 voice/에 남아 다시 읽지 않는다) → node tools/longform/finish.mjs <motion.html>
 //   (배경음악 끊김 data-music-off · 아웃트로 끝 줄임을 넣어 motion-bgm.mp4를 다시 만든다).
@@ -21,7 +22,7 @@
 // cast.js가 주는 것: castSVG · sparkSVG · CAST · CAST_POSES · REF_POSE · BODY(머리 꼭대기·턱·허리) · BC(말풍선 테두리 색) · NAMEC(이름표 색).
 //
 // ── 부품 (자세한 것은 각 절 위 주석) ──
-// 자막    capOf(시작, 끝, 글) — 80px 한 줄, 16자 안쪽 조각으로 끊어 바꿔 보임 (「아래 자막」)
+// 자막    capOf(시작, 끝, 글) — 80px 한 줄, 18자 안쪽 조각을 뜻으로 끊어 바꿔 보임 · 글에 `|`를 넣으면 거기서 자름 (「아래 자막」)
 // 타이포  typo(…) 핵심 낱말 · typo.hook(…) 훅 물음 카드 · typo.sound(…) 소리 글자 · typo.compare(…) 비교 칩 (「자막 타이포」 · 「타이포 모양 더」)
 // 말      say(who, 시작, 끝, 글, 꼬리 점, 'R'|'L') · nameTag · big · bigAt · explainer(삐코 설명 자리) · tag
 // 배경    playground() · room · street   · 움직임 한 줄 track(steps, 축, 안)
@@ -93,21 +94,64 @@ function arc(m0, x0, y0, vx, Hh, yEnd, g, inner) {
   return { total, x1: x0 + vx * total, html: mv(m0, up, { y: 0 }, { y: -Hh }, OUT, mv(m0 + up, down, { y: 0 }, { y: Hh + yEnd - y0 }, IN, mv(m0, total, { x: 0 }, { x: vx * total }, 'linear', inner))) };
 }
 // ── 아래 자막 (나레이션과 같은 글) — 크기·자리는 kit.css .cap (2026-11-24 v3: 80px 한 줄, 짧게 끊어 바꿔 보이기 — IF 시나리오처럼)
-//    한 조각은 CAP_MAX(16)자 안쪽(띄어쓰기 포함). 넘으면 쉼표 뒤에서 먼저 나누고, 그래도 길면 가운데에 가장 가까운 띄어쓰기에서 나눈다.
-//    4자 이하로 남는 조각은 옆 조각과 합칠 수 있으면 합친다. 두 줄 자막은 쓰지 않는다.
+//    한 조각은 CAP_MAX(18)자 안쪽(띄어쓰기 포함). 18자 안쪽 문장은 한 번에 보인다. 두 줄 자막은 쓰지 않는다.
+//    뜻으로 자르기 (2026-11-30, 사람: "자막 줄 바꿈이 쫌 어색한곳들이 많아" — EP02부터. 그 전에는 글자 수로 가운데 띄어쓰기에서 잘랐다)
+//      자를 자리는 띄어쓰기이고, 나은 자리부터 ① 문장 끝(. ? !) ② 쉼표 ③ 이음 끝(「~고 · ~지만 · ~서 · ~면 · ~는데 · ~니까 · ~며」)
+//      ④ 조사(「~에 · ~에서 · ~를 · ~이/가 · ~도 · ~로 · ~까지」) ⑤ 「~은/는/을」(꾸미는 말일 수도 있어 한 칸 낮게) ⑥ 그 밖의 띄어쓰기.
+//      가장 나은 자리들 가운데 두 조각 길이가 고른 곳에서 자르고, 18자가 넘는 조각은 같은 방법으로 또 자른다 (점수는 capSplit 위 주석).
+//      자르지 않는 곳: 꾸미는 말 + 받는 말(「있던 · 어두운 · 조용한 · 광부의 · 이 · 그 · 모든 · 한」 뒤), 「열었을 때 · 할 수 · ~하는 것」처럼 뒤가 때 · 것 · 수 · 줄 · 데,
+//        이름 + 씨 · 님, 숫자 + 단위(「백이십오 미터」 · 「368 시간」), 「~고 있다 · ~해 두다 · ~어 보다」처럼 뒤가 돕는 말.
+//    보이는 글 따로 (2026-11-30, 사람: "자막에 날짜나 숫자가 있을 때 글자로 나오는데.. 숫자로 고칠수 있나??" — EP02부터)
+//      capOf(시작, 끝, 읽는 글, 보일 글) — 혜경이 읽는 글은 「백이십오 미터 · 구월 육일」, 자막은 「125m · 9월 6일 · 368시간 35분 · 밤 9시 15분」.
+//      보일 글을 안 주면 읽는 글이 그대로 보인다. 조각은 보일 글로 나누고, 조각 시각은 읽는 글(CAPTIMES)로 맞춘다 — 숫자는 읽는 소리 길이로 셈 (125 → 백이십오 4음절).
+//      나레이션 표에 「자막」 칸을 두면(| 시간 | 화면 | 자막 | 나레이션 |) node tools/longform/caps.mjs <motion.html>가 caps.js에 [시작, 끝, 읽는 글, 보일 글]로 넣는다
+//      (음성은 맨 끝 「나레이션」 칸만 읽는다). scene.js는 CAPS.forEach(([a, b, t, s]) => H.push(capOf(a, b, t, s))).
+//      숫자 자막은 「9월 / 6일」 · 「밤 / 9시」 · 「368시간 / 35분」처럼 가르지 않는다.
+//    손으로 자르기: 보일 글에 `|`(나레이션 표 「자막」 칸 안에서는 칸 나눔과 겹치니 전각 `｜`)를 넣으면 그 자리에서 먼저 자른다(화면에는 안 보인다).
+//      「그날도 광부 김창선 씨는｜도시락을 들고 …」 — 띄어쓰기 자리에 넣는다. 음성 · CAPTIMES는 `|`를 띄어쓰기로 바꾼 글을 쓴다.
+//    4자 이하로 남는 조각은 옆 조각과 합쳐 18자 안쪽이면 합친다.
+//    조각 목록 미리 보기: node tools/longform/caplist.mjs <motion.html> → 그 폴더의 caplist.txt (녹화 전에 사람에게 보여 준다)
 //    조각이 바뀌는 때: captimes.js(captimes.mjs가 나레이션 음성에서 읽은 실제 말소리 구간·쉼)가 있으면 그 줄이 실제로 읽힌 시간을
 //      음절 수에 비례해 나누고, 0.45초 안에 쉼(쉼표 자리)이 있으면 그 쉼 가운데로 맞춘다. 없으면 나레이션 구간을 음절 수에 비례해 나눈다.
 //    타이포(typo)가 떠 있는 동안은 숨긴다 (자리를 나눠 같이 둬도 되는 타이포는 keepCap) — 남는 조각이 0.5초보다 짧으면 버린다.
-const CAP_MAX = 16;
+const CAP_MAX = 18, CAP_MIN = 6;
 const TYPO = []; // 자막을 숨길 [시작, 끝]
-function capChunks(text) {
-  let out = [];
-  for (const p of text.length <= CAP_MAX ? [text] : text.split(/(?<=,)\s+/)) {
-    if (p.length <= CAP_MAX) { out.push(p); continue; }
-    const sp = [...p.matchAll(/ /g)].map(m => m.index), mid = p.length / 2;
-    const at = sp.sort((x, y) => Math.abs(x - mid) - Math.abs(y - mid))[0];
-    out.push(...(at == null ? [p] : [...capChunks(p.slice(0, at)), ...capChunks(p.slice(at + 1))]));
-  }
+const capClean = text => text.replace(/\s*[|｜]\s*/g, ' '); // `|`를 띄어쓰기로 바꾼 글 (음성 · CAPTIMES와 같은 글) — `|`는 띄어쓰기 자리에 넣는다
+// 숫자를 한자어로 읽을 때 음절 수 (125 → 백이십오 4 · 368 → 삼백육십팔 5 · 2.5 → 이 점 오 3) — 조각 시각을 읽는 소리 길이로 나누려고
+const capNumLen = d => { const [i, f = ''] = d.split('.'), g = i.replace(/^0+/, '') || '0', groups = [];
+  for (let k = g.length; k > 0; k -= 4) groups.unshift(g.slice(Math.max(0, k - 4), k));
+  let n = 0; groups.forEach((q, gi) => { let c = 0; [...q.padStart(4, '0')].forEach((ch, p) => { if (+ch) c += p === 3 || ch === '1' ? 1 : 2; }); if (c) n += c + (gi < groups.length - 1 ? 1 : 0); });
+  return Math.max(1, n) + (f ? 1 + f.length : 0); };
+const capSaid = s => s.replace(/(\d+(?:\.\d+)?)|km|cm|mm|kg|m|%/g, (m, d) => '가'.repeat(d ? capNumLen(d) : { km: 4, cm: 4, mm: 4, kg: 4, m: 2, '%': 3 }[m])).replace(/[^가-힣]/g, '').length;
+// 왼쪽 낱말 끝(w) · 오른쪽 낱말(n)로 본 자를 자리의 등급 — 작을수록 좋다, Infinity는 자르지 않음
+function capRank(w, n) {
+  const bare = n.replace(/[^가-힣0-9]/g, '');
+  if (/[.?!…]["'」]?$/.test(w)) return 1;
+  if (/,$/.test(w)) return 2;
+  if (/의$/.test(w) && w.length > 1 || /^(이|그|저|이런|그런|저런|어떤|무슨|어느|몇|첫|모든|온갖|여러|각|새|옛|온|매|막|딱|꼭|더|덜|아주|너무|가장|제일|좀|잘|안|못|다)$/.test(w)
+    || /^([0-9]+([.,][0-9]+)*|[영공일이삼사오육칠팔구십백천만억]+|(열|스물|스무|서른|마흔|쉰|예순|일흔|여든|아흔)(한|두|세|네|다섯|여섯|일곱|여덟|아홉)?|한|두|세|네|다섯|여섯|일곱|여덟|아홉)$/.test(w) // 숫자 + 단위
+    || /(던|운|런|떤|[었았했였]을|.한)$/.test(w) || /^(있|없|하|되|가|오|보|듣|먹|읽|웃|울|놀|모르|아|같|많|작|좋|높|깊|넓|좁|짧|적|낮|얕|젊|밝|검|늙|굵|얇)[는은을]$/.test(w) // 꾸미는 말
+    || /^(때|것|거|건|걸|게|수|줄|데|뿐|만큼|대로|듯|척|채|적|동안|무렵|순간|쯤|씨|님)((이|가|은|는|을|를|에|에서|에는|도|만|의|과|와|로|으로|처럼|까지|부터)?$|(였|이었|이에|예|입|이다|이라|이죠|이지)[가-힣]*$)/.test(bare)
+    || /고$/.test(w) && /^(있|싶|계|말|버리)/.test(bare) || /(어|아|해|여|워|와|져)$/.test(w) && /^(주|두|보|버리|놓|있|봐|들|내|오|와|가|갔|나|넣|빼|져)/.test(bare) // 돕는 말 · 이어진 동사 (해 두다 · 받아 들다 · 기어 들어가다)
+    || /이고$/.test(w) && /이고,?$/.test(n) // 「밤이고 낮이고」
+    || /^\d/.test(n) && (/\d[가-힣a-z%]*$/.test(w) || /^(밤|낮|오전|오후|새벽|아침|저녁|약|총|매일|매년)$/.test(w))) return Infinity; // 「9월 6일 · 밤 9시 · 368시간 35분」
+  if (/(고|지만|는데|은데|던데|니까|으니|며|면서|면|서|도록|다가|거나|자마자|려고|든지|아|어|여|해|워|려)$/.test(w) && w.length > 1) return 3;
+  if (/(를|에서|에게|께|한테|까지|부터|처럼|마다|보다|에|에는|에도|도|만|와|과|로|으로|이랑|랑|조차|마저|이나|가|이|은|는|을|건|걸)$/.test(w) && w.length > 1 || /^(건|걸)$/.test(w)) return 4;
+  return 6;
+}
+// 점수 = 등급 + 18자 넘어 또 잘라야 하는 쪽 수 + 길이 차이(0~1.5) — 작은 자리에서 자른다.
+//   6자보다 짧은 조각이 생기는 자리는 문장 끝 · 쉼표가 아니면 다른 자리가 없을 때만 (「구멍이 / 났습니다.」 막기).
+//   뒤가 한 글자 ㄹ꼴(「둘 · 할 · 갈」 — 다음 낱말을 꾸미는 말)이면 2점 더 (「몸을 / 둘 공간」 막기).
+function capSplit(p) {
+  if (p.length <= CAP_MAX) return [p];
+  const sp = [...p.matchAll(/ /g)].map(m => m.index).map(i => { const L = i, R = p.length - 1 - i, n = p.slice(i + 1).split(' ')[0];
+    const r = capRank(p.slice(0, i).split(' ').at(-1), n), rl = /^[가-힣]$/.test(n) && (n.charCodeAt(0) - 0xAC00) % 28 === 8 ? 2 : 0;
+    return { i, L, R, r, s: r + rl + (L > CAP_MAX) + (R > CAP_MAX) + 1.5 * Math.abs(L - R) / (L + R) }; });
+  const ok = sp.filter(s => s.s < Infinity), roomy = ok.filter(s => s.L >= CAP_MIN && s.R >= CAP_MIN || s.r <= 2 && s.L >= 3 && s.R >= 3);
+  const pick = (roomy.length ? roomy : ok.length ? ok : sp).sort((x, y) => x.s - y.s)[0];
+  return pick ? [...capSplit(p.slice(0, pick.i)), ...capSplit(p.slice(pick.i + 1))] : [p];
+}
+function capMerge(out) { // 4자 이하 조각을 옆과 합친다 — `|`로 나눈 덩어리 안에서만 (손으로 자른 자리는 지킨다)
   for (let i = 0; i < out.length; i++) {
     if (out[i].length > 4 || out.length < 2) continue;
     const j = i + 1 < out.length ? i + 1 : i - 1, [x, y] = j > i ? [i, j] : [j, i];
@@ -115,15 +159,17 @@ function capChunks(text) {
   }
   return out;
 }
-function capOf(a, b, text) {
-  const chunks = capChunks(text), cuts = [a];
+const capChunks = text => text.split(/[|｜]/).map(s => s.trim()).filter(Boolean).flatMap(s => capMerge(capSplit(s)));
+// capOf(시작, 끝, 읽는 글, 보일 글) — 보일 글이 없으면 읽는 글이 보인다
+function capOf(a, b, text, shown) {
+  const said = capClean(text), chunks = capChunks(shown || text), cuts = [a];
   if (chunks.length > 1) {
-    const ct = typeof window !== 'undefined' && window.CAPTIMES ? window.CAPTIMES[text] : null;
-    const syl = s => s.replace(/[\s,.!?~…'"「」]/g, '').length, total = syl(text);
+    const ct = typeof window !== 'undefined' && window.CAPTIMES ? window.CAPTIMES[said] : null;
+    const total = chunks.reduce((n, c) => n + capSaid(c), 0);
     const [s0, s1] = ct ? ct.speech : [a, b];
     let acc = 0;
     for (const c of chunks.slice(0, -1)) {
-      acc += syl(c);
+      acc += capSaid(c);
       let t = s0 + (s1 - s0) * acc / total;
       const p = (ct?.pauses || []).map(([x, y]) => (x + y) / 2).sort((x, y) => Math.abs(x - t) - Math.abs(y - t))[0];
       if (p != null && Math.abs(p - t) < 0.45) t = p;
