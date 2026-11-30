@@ -8,7 +8,7 @@
 // so new videos get it and folders made before keep their 0.6B voice when re-recorded.
 // <body data-voice="clone 혜경"> (long-form, 2026-11-24): the voice in ~/.hikary-voice/voices/혜경/ (ref.wav + ref.txt) copied by
 // Qwen3-TTS 1.7B Base — voice_clone.py. Lines at most 0.5 s apart are read together in groups of up to 3 (groupLines), so the
-// sentences carry on from each other; the narration track is set to -13 LUFS instead of -15. Shorts are untouched.
+// sentences carry on from each other; the narration track gets one fixed gain to -13 LUFS (shorts: loudnorm to -15, untouched).
 // sfx.mjs mixes the voice into motion.mp4 and bgm.mjs ducks the music under it. To redo only the sound:
 //   node tools/motion/sfx.mjs contents/<folder>/motion.html
 import crypto from 'node:crypto';
@@ -126,11 +126,26 @@ export function voiceTrack(page) {
   const keep = new Set(lines.map(line => path.basename(line.file)));
   for (const name of fs.readdirSync(dir)) if (!keep.has(name)) fs.rmSync(path.join(dir, name), { force: true }); // old takes
   const track = path.join(dir, 'track.wav');
+  const inputs = lines.flatMap(line => ['-i', line.file]);
   const placed = lines.map((line, i) => `[${i}:a]aresample=44100,adelay=${Math.round(line.at * 1000)}:all=1[n${i}]`);
-  const mix = `${lines.map((_, i) => `[n${i}]`).join('')}amix=inputs=${lines.length}:normalize=0,apad=whole_dur=${seconds},atrim=0:${seconds},`
-    + `highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80,loudnorm=${voice?.clone ? 'I=-13:TP=-1.5' : 'I=-15:TP=-2'}:LRA=7,aresample=44100[v]`;
-  // -13 for the long-form voice (2026-11-24): YouTube plays at about -14, so the 2 dB above stays as voice over music and effects.
-  run('ffmpeg', ['-v', 'error', '-y', ...lines.flatMap(line => ['-i', line.file]), '-filter_complex', [...placed, mix].join(';'),
+  const voiced = `${lines.map((_, i) => `[n${i}]`).join('')}amix=inputs=${lines.length}:normalize=0,apad=whole_dur=${seconds},atrim=0:${seconds},`
+    + 'highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80,';
+  // Long-form (2026-11-24): -13, since YouTube plays at about -14 and the 2 dB above stays as voice over music and effects.
+  // One fixed gain, not loudnorm (2026-11-30): one-pass loudnorm starts at 0 dB through a silent opening and climbs for about
+  // 25 s, so EP02 (first line at 9.2 s) began 10 LU quiet. A gain keeps the lines as even as the takes are; the limiter only
+  // catches peaks above -1.5 dBFS. Shorts keep loudnorm byte for byte (they speak from 0.15 s).
+  const level = voice?.clone ? `volume=${(-13 - loudness(inputs, [...placed, voiced].join(';'))).toFixed(2)}dB,alimiter=limit=0.8414:level=0:latency=1`
+    : 'loudnorm=I=-15:TP=-2:LRA=7';
+  run('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex', [...placed, `${voiced}${level},aresample=44100[v]`].join(';'),
     '-map', '[v]', '-ac', '2', track]);
   return track;
+}
+
+// Integrated loudness (LUFS) of the placed narration — EBU R128 gates silence out, so a quiet opening doesn't pull it down.
+function loudness(inputs, graph) {
+  const result = spawnSync('ffmpeg', ['-hide_banner', '-nostats', ...inputs, '-filter_complex', `${graph}ebur128=framelog=quiet[v]`, '-map', '[v]', '-f', 'null', '-'],
+    { encoding: 'utf8', windowsHide: true });
+  const value = Number([...(result.stderr || '').matchAll(/I:\s+(-?[\d.]+) LUFS/g)].at(-1)?.[1]);
+  if (result.status !== 0 || !(value > -70)) throw new Error(`나레이션 크기를 재지 못했어요: ${(result.stderr || '').slice(-800)}`);
+  return value;
 }

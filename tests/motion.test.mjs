@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,6 +123,28 @@ test('2026-11-24 목소리 폴더 이름이 한글(voices/혜경)이어도 ffmpe
       assert.equal(read.stdout.trim(),'24000',read.stderr);
     }
   }finally{fs.rmSync(path.dirname(dir),{recursive:true,force:true});}
+});
+test('2026-11-30 롱폼 나레이션은 앞이 조용해도 첫 줄부터 -13 LUFS — 한 번에 같은 크기로 키운다',{skip:!ffmpeg&&'ffmpeg가 필요해요'},()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'hikary-clone-level-'));
+  try{
+    const home=path.join(root,'home'),ref=path.join(home,'.hikary-voice','voices','테스트'),dir=path.join(root,'ep'),voice=path.join(dir,'voice');
+    fs.mkdirSync(ref,{recursive:true});fs.mkdirSync(voice,{recursive:true});
+    execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','sine=f=220:d=0.5','-ar','24000',path.join(ref,'ref.wav')]);fs.writeFileSync(path.join(ref,'ref.txt'),'참조');
+    const page=path.join(dir,'motion.html');fs.writeFileSync(page,'<body data-duration="20" data-voice="clone 테스트">');
+    fs.writeFileSync(path.join(dir,'narration.md'),'| 9–11 | a | 하나. |\n| 11.2–13 | b | 둘. |\n| 16–18 | c | 셋. |\n'); // 9초까지 조용함 (EP02처럼)
+    // 받아 둔 소리 — 이름은 voice.mjs cloneTakes와 같은 규칙. 없으면 음성 도구를 찾다가 멈춘다 (여기엔 없다).
+    const sha=(...parts)=>parts.reduce((h,p)=>h.update(p),crypto.createHash('sha1')).digest('hex');
+    const refKey=sha(fs.readFileSync(path.join(ref,'ref.wav')),fs.readFileSync(path.join(ref,'ref.txt')));
+    for(const [seed,group] of [[1,[['하나.','2.00'],['둘.','1.80']]],[201,[['셋.','2.00']]]]){
+      const key=sha(JSON.stringify(['clone',refKey,seed,group])).slice(0,12);
+      group.forEach((_,i)=>execFileSync('ffmpeg',['-v','error','-y','-f','lavfi','-i','sine=f=330:d=1.8','-af','volume=-20dB','-ar','24000',path.join(voice,`${key}-${i+1}.wav`)]));
+    }
+    const url=new URL('../tools/motion/voice.mjs',import.meta.url).href;
+    execFileSync(process.execPath,['--input-type=module','-e',`const {voiceTrack}=await import(${JSON.stringify(url)});voiceTrack(${JSON.stringify(page)});`],{env:{...process.env,USERPROFILE:home,HOME:home},stdio:'pipe'});
+    const lufs=(at,len)=>Number([...spawnSync('ffmpeg',['-hide_banner','-nostats','-ss',String(at),'-t',String(len),'-i',path.join(voice,'track.wav'),'-af','ebur128=framelog=quiet','-f','null','-'],{encoding:'utf8'}).stderr.matchAll(/I:\s+(-?[\d.]+) LUFS/g)].at(-1)[1]);
+    const first=lufs(9.2,1.6),last=lufs(16.2,1.6);
+    assert.ok(Math.abs(first+13)<1,`첫 줄 ${first} LUFS — 조용한 앞부분 뒤라도 -13 근처`);assert.ok(Math.abs(first-last)<1,`첫 줄 ${first} · 끝 줄 ${last}`);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('2026-11-16 불빛 반짝임은 사진에 있는 밝은 점에만 — 어두운 바탕의 점 둘은 찾고, 빈 곳에는 찍지 않는다',async()=>{
   const {findLights,lightsHtml}=await import(pathToFileURL(fileURLToPath(new URL('../tools/motion/lights.mjs',import.meta.url))).href);
