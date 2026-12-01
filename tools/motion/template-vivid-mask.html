@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>HIKARY 모션 템플릿 · 글자 속 사진</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Black+Han+Sans&display=block">
+<style>
+/* 글자 속 사진 (템플릿 9, 2026-12-01 — No.271 시험 1~3차에서 나왔다. 사람: "앙~ 좋네~ㅎㅎ 템플릿 추가하자").
+   생생(템플릿 6, template-vivid.html)의 앞과 끝을 바꿨다. 숙소용이고, 커버는 생생 커버(template-vivid-cover.html)를 쓴다.
+     앞 — 0초부터 검은 화면 가운데 아주 큰 글자로 세 문장. 글자 속으로 사진이 비치고, 그 사진이 배경음악 박자에 맞춰 바뀐다.
+          셋째 문장의 마지막 사진으로 뚫고 들어가 화면 가득 첫 컷이 된다.
+     끝 — 모아 보기 격자 다음에 「① 프로필 → ② 링크 → ③ No.」 링크 찾는 길 판이 덮이고, 손가락이 차례로 누른다.
+   스터디 S82 꼴에서 연출만 참고했다. 문장은 상품마다 새로 쓴다 (CLAUDE.md 3장 — 상품 페이지 사실만, 경험담·업체 이름·「어디게?」 없이).
+   가운데 장면은 생생과 같다 — 2.5D · CSS 카메라 · 자막 타이포(작은 말 / 큰 낱말, 수 A·B·C·D) · 김·물결·불빛·불꽃 효과 · 끝 모아 보기 격자 · 끝 부탁.
+     쓰는 법은 template-vivid.html 머리 주석과 아래 CSS 주석을 따른다. 맨 아래 script도 생생 것 그대로다 (지우지 않는다).
+
+   쓰는 법: contents/<폴더>/motion.html로 복사 → 사진을 photo-1.jpg…로 옆에 두고 ph 클래스를 뺀다 → 「…」·「윗줄 말」 자리를 상품 페이지 사실로 바꾼다 →
+     배경음악 빠르기를 맞춘다 (아래 「박자」) → node tools/motion/record.mjs contents/<폴더>/motion.html   → motion.mp4 + motion-bgm.mp4
+   사진 번호는 나오는 차례다: 인트로 photo-1~9 (문장마다 세 장) → 첫 컷 = photo-9 다시 → 가운데 컷 photo-10~13 → 끝 밤 외관 photo-14.
+     인트로와 가운데 컷에 같은 사진을 써도 된다 (271은 객실·스파 사진을 둘 다에 썼다) — 그 인트로 .cam의 url을 가운데 컷 사진 이름(photo-10.jpg 같은)으로 바꾸면 된다.
+   대본 틀 (20.8초, 배경음악 104bpm 기준):
+     | 시간         | 장면                                                 | 화면                                                  |
+     | 0~3.6        | 인트로 문장 셋 × 두 박, 글자 속 사진이 문장마다 세 장  | 검은 화면 가운데 큰 글자 두 줄, 고지                       |
+     | 2.4~4.3      | 첫 컷 = 셋째 문장 마지막 사진 (3.25초에 뚫고 들어감)    | 글자 없음 (인트로가 말했다)                               |
+     | 4.3~12.1     | 객실·시설 세 컷, 2.6초씩 (실내 2.5D · 바깥 CSS)        | 작은 말 / 큰 낱말 — 수 A·B·C는 저절로                      |
+     | 12.1~14.5    | 한 컷 더 (주변·시설)                                  | 작은 말 / 큰 낱말 — D 뚫고 지나감                          |
+     | 14.5~17.05   | 밤 외관 멀어지기 → 격자 한 칸 + 영상 컷 다섯 칸          | 숙소 정보는 · 프로필 링크 No. · 인스타 DM 줄, 고지          |
+     | 17.05~20.8   | 링크 찾는 길 판                                        | ① 프로필 → ② 링크 → ③ No.○○○ 를 손가락이 차례로 누른다     |
+
+   ── 인트로 ──
+   문장 셋: 문장마다 두 줄, 짧은 낱말 (윗줄 4~6자 · 아랫줄 2~4자, 띄어쓰기 빼고). 예 (No.271): 「바로 옆이 / 낙산해변」「모든 방이 / 스위트」「창가 스파가, / 두 개!」
+     그 숙소에서 가장 센 셋을 고른다 (위치 · 객실 · 시설처럼 서로 다른 것). 셋째 문장이 가장 센 것이다 — 그 사진으로 뚫고 들어간다.
+   글자 크기: 글자 가로가 x 90~990 (줄 폭 900px) 안에 들게 줄마다 font-size를 정한다. 990 바깥은 쇼츠·릴스 오른쪽 버튼 자리다.
+     아랫줄 = 줄 폭 900에 맞는 크기 (420px까지). 윗줄 = 줄 폭 900에 맞는 크기와 230px 중 작은 값 — 윗줄이 크면 아랫줄이 묻힌다.
+     줄 폭 900에 맞는 크기는 크롬에서 잰다 — 이 파일을 열고 개발자 도구 콘솔에 붙여 넣으면 줄마다 나온다:
+       for (const s of document.querySelectorAll('.intro span')) { const m = Object.assign(document.createElement('i'), { textContent: s.textContent }); m.style.cssText = "position:absolute;white-space:nowrap;font:400 100px 'Black Han Sans';letter-spacing:-.03em"; document.body.append(m); console.log(s.textContent, Math.floor(90000 / m.getBoundingClientRect().width) + 'px'); m.remove(); }
+     No.271 값: 바로 옆이 230 · 낙산해변 278 · 모든 방이 230 · 스위트 370 · 창가 스파가, 195 · 두 개! 410.
+   글자 속 사진: 문장마다 그 문장 내용과 맞는 실제 상품 사진 세 장 — 위치 문장이면 바다·전망, 객실 문장이면 객실, 시설 문장이면 그 시설.
+     뺄 사진: 간판·로고·글자가 든 사진 (업체 이름이 보인다) · 기간·계절 한정 시설 (여름 자쿠지, 겨울에 물을 채우는지 상품 페이지에 없는 물 테라스) · 사람이 나오는 사진.
+     글자 속에는 사진 일부만 보이니 화면 가득 컷만큼 큰 사진이 아니어도 된다. 크기: 3:2 사진 --w:2880px;--h:1920px · 16:9 사진 --w:3413px;--h:1920px.
+     글자는 가로 띠(대략 y 640~1280)에 있다 — 사진의 볼 거리(바다·욕조·침대)가 그 띠에 오게 --x0(·--y0)을 정하고, 장마다 0.385초 동안 60px 옆으로 흐른다 (--x1 = --x0 + 60px).
+     어두운 사진(노을·밤·그늘진 방)은 검은 바깥과 섞여 글자가 안 읽힌다 → 그 .cam의 filter:brightness를 1.2~1.5로 올리거나 밝은 사진으로 바꾼다.
+   글자 밖은 100% 검정이다 (.intro background:#000 — 2차에 80%로 해 봤다가 사람이 「투명도 없애고」로 되돌렸다). 바꾸지 않는다.
+   첫 문장(.intro.first)은 0초 프레임부터 글자 전체가 보인다 (첫 3초 규칙 ①). 둘째·셋째 문장은 들어올 때 1.16배에서 툭 제자리로 (블러 없음).
+   뚫고 들어감: 셋째 문장(.intro.go)의 --pt(장면 안 초)에 검은 판이 0.35초 동안 9배로 커지며 사라진다. 그 아래 첫 컷(맨 위 .shot.cut)은
+     셋째 문장 마지막 사진과 같은 사진 · 같은 .cam 값(--at·--len·--x0·--x1·--s0·--s1·--o)이라 뚫고 들어가면 그대로 이어진다. 둘을 같이 고친다.
+     첫 컷을 2.5D로 하고 싶으면 인트로 쪽 .cam을 2.5D 첫 프레임과 같은 구도로 맞추고 프레임으로 이어지는지 본다 (271 시험이 그렇게 했다).
+
+   ── 박자 ──
+   사진 바꿈과 문장 시작을 배경음악 박자에 맞춘다. 배경음악(bgm.mjs)은 폴더 이름(또는 body 태그의 data-bgm 값)으로 정해지고, 빠르기는 96·100·104·108·112·116·120bpm 중 하나다.
+   이 파일 값은 104bpm 기준이다: 한 박 = 60 ÷ 104 = 0.577초 · 문장 하나 = 두 박 = 1.154초 · 사진 한 장 = 두 박에 셋(셋잇단) = 0.385초.
+     문장 시작 0 · 1.154 · 2.308초, 문장 안 사진 시작 +0 · +0.385 · +0.769초. 사진 바꿈은 1초에 2.6번이다 — 1초에 3번을 넘기지 않는다.
+   그 폴더 곡의 빠르기 보기: 녹화 끝 줄 「배경음악 버전 … D키 104bpm …」. 녹화 전에 보려면 (저장소 맨 위에서, <폴더>만 바꾼다):
+     node -e "import('./tools/motion/bgm.mjs').then(m=>{const f='contents/<폴더>/motion.html';console.log(m.describe(m.makeMusic(m.musicSeed(f,require('fs').readFileSync(f,'utf8')),.05).picks))})"
+   104bpm이 아니면 둘 중 하나:
+     ① (먼저 이것) 104bpm 씨앗을 찾아 body 태그의 data-bgm 값으로 쓴다. 시간 값은 하나도 안 고친다. 곡만 바뀐다:
+          node tools/motion/bgm.mjs --find 104 <아무 단어>   → 「yangyang7 → D키 104bpm …」 같은 줄 중 하나를 골라 body 태그에 data-bgm 값 yangyang7
+          (단어는 상품마다 다르게 — 영상마다 곡이 달라야 한다. 씨앗이 안 나오면 다른 단어로)
+          ★ 이 주석에 body 태그를 꺾쇠째로 data-bgm 값과 같이 적지 않는다 — bgm.mjs가 HTML 글에서 첫 번째 것을 읽어 주석 속 값이 씨앗이 된다 (2026-12-01 시험에서 걸렸다).
+     ② 그 폴더 곡을 꼭 쓰려면 값을 고친다. B = bpm일 때 문장 S = 120 ÷ B, 사진 P = 40 ÷ B (예 96bpm: S 1.25 · P .417 / 120bpm: S 1 · P .333 — 1초에 딱 3번).
+          문장 시작 0 · S · 2S (.introbox의 --at, --len = S), 사진 시작 = 문장 시작 + 0 · P · 2P (사진 .scene과 그 안 .cam의 --at, --len = P).
+          셋째 문장: --pt = 2P + .17 · .introbox --len = --pt + .35 · 마지막 사진 .scene --len = --pt + .35 − 2P. 효과음 pop 두 개 = S · 2S, whoosh = 2S + --pt.
+          첫 컷이 화면 가득 보이는 시간(2S + --pt + .35 ~ 4.3초)이 0.5초보다 짧아지면(96·100bpm) ①로 한다.
+   효과음 (data-sfx 앞 네 개): 0.05 thud (첫 문장) · 문장 바뀔 때 pop (1.154 · 2.308) · 뚫고 들어갈 때 whoosh (3.25). 사진 바뀔 때마다 소리를 넣지 않는다 (0.4초마다 소리가 나면 시끄럽다).
+
+   ── 나레이션 ──
+   첫 줄은 0.1초부터 인트로 세 문장을 그대로 읽는다 (마침표로 끊어 4초 안쪽 — 「바로 옆이 낙산해변. 모든 방이 스위트. 창가 스파 두 개!」).
+   **뒤 나레이션과 가운데 자막은 인트로에 나온 사실을 되풀이하지 않는다.** 271 시험은 「스위트」「낙산해변」을 인트로와 뒤 자막·나레이션에서 두 번 말했다.
+     가운데 컷은 인트로에 없는 사실(욕조 앞 통창, 둘이 묵는 방 같은 것)을 말한다. 인트로 사진을 가운데 컷에 다시 써도 말은 새로 한다.
+     | 0.1–4.15     | 인트로 문장 셋          | 화면 세 문장 그대로                 |
+     | 4.45–6.75    | 객실·시설 1             | 인트로에 없는 사실 한 줄             |
+     | 7.05–9.35    | 객실·시설 2             | 인트로에 없는 사실 한 줄             |
+     | 9.65–11.95   | 시설 3                  | 인트로에 없는 사실 한 줄             |
+     | 12.25–14.35  | 주변 · 한 컷 더          | 인트로에 없는 사실 한 줄             |
+     | 14.7–18.7    | 밤 외관 → 격자 → 찾는 길 | 숙소 정보는 프로필 링크, ○○○번!      |
+
+   ── 끝: 링크 찾는 길 ──
+   17.05초에 격자 위로 판(.steps)이 덮이고 ① 프로필(채널 이름) → ② 링크 → ③ No.○○○ 를 손가락(.tap)이 차례로 누른다 (--tp .4 · 1.05 · 1.8초 — 효과음 click 셋 + ding).
+     판의 글자는 x 100~860 안. ③ 줄의 썸네일은 inpock.png다 — 녹화 때 아직 없으면 회색 네모로 나오니, 인포크 그림을 만든 뒤 다시 녹화하거나 photo-9.jpg로 바꾼다.
+     ③ 줄 글자는 「No.○○○ 지역 · 종류」다 (예: 「No.271 양양 · 스파 호텔」 — 2026-12-01 사람: "지역·종류로"). 생생 커버 카드의 「지역 · 종류」와 같은 말을 쓴다.
+       업체 이름은 화면에 쓰지 않는다. 인포크 타이틀과 글자가 달라도 No.가 같으면 된다.
+   No.○○○은 ③ 줄과 끝 부탁의 링크 알약 두 곳이다.
+
+   ── 다 만들고 볼 것 ──
+   인트로 0~3.4초를 0.2초 간격으로 뽑아 본다:  node tools/sheet.mjs frames contents/<폴더>/motion-bgm.mp4 0 0.2 0.4 0.6 0.8 1 1.2 1.4 1.6 1.8 2 2.2 2.4 2.6 2.8 3 3.2 3.4  (「.2」처럼 0을 빼면 ffmpeg가 못 읽는다)
+     ① 0초 프레임에 첫 문장 전체가 화면 안 ② 문장마다 사진 세 장이 바뀐다 ③ 어두운 사진에서도 글자가 읽힌다 ④ 3.4초에 뚫고 들어가 첫 컷이 화면 가득 이어진다
+     ⑤ 끝 판(17.5 · 18.2 · 19초)의 손가락이 ①②③ 위에 온다. 가운데 장면은 생생처럼 본다 (CLAUDE.md 4장). */
+/* 색: 상품에 맞춰 이 블록만 바꾼다 (CLAUDE.md §4 · 후보는 node tools/colors.mjs).
+   포인트 --point(형광펜 띠·이름표·링크 알약 — 진한 색) · --on-point(이름표·알약 위 글자) · --hi(커버의 큰 노란 글자 — 영상에서는 안 쓴다) · --night(바탕) */
+:root{
+  --point:#e8312f;
+  --on-point:#fff;
+  --hi:#ffe14d;
+  --night:#050a2d;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1080px;height:1920px;overflow:hidden}
+body{position:relative;background:var(--night);font-family:Jua,sans-serif;font-synthesis:none;color:#fff;letter-spacing:-.5px;word-break:keep-all}
+em,i{font-style:normal}
+/* 사진 자리 표시 (CSS 카메라만): 사진을 넣으면 ph 클래스를 뺀다. 2.5D img는 사진 파일이 옆에 있어야 녹화된다 */
+.ph::after{content:attr(data-label) " 자리";position:absolute;inset:0;display:grid;place-items:center;background:rgba(255,255,255,.08);color:rgba(255,255,255,.5);font-size:44px}
+
+.scene{position:absolute;inset:0;opacity:0;animation:show var(--len) linear var(--at)}
+@keyframes show{from,to{opacity:1}}
+.up,.pop,.fade{animation-duration:.6s;animation-timing-function:cubic-bezier(.2,.8,.2,1);animation-fill-mode:both;animation-delay:calc(var(--at) + var(--d,0s))}
+.up{animation-name:up}     @keyframes up{from{opacity:0;transform:translateY(50px)}}
+.pop{animation-name:pop;animation-timing-function:cubic-bezier(.3,1.6,.5,1)} @keyframes pop{from{opacity:0;transform:scale(.3)}}
+.fade{animation-name:fade} @keyframes fade{from{opacity:0}}
+
+/* 컷 하나 = 사진 한 장. 들어올 때 잠깐 흐렸다가 또렷해진다. ::after는 고지(위)·자막(가운데)·플랫폼 글자(아래) 자리만 살짝 어둡게 */
+.shot{position:absolute;inset:0;overflow:hidden;opacity:0;animation:show var(--len) linear var(--at),whip .35s cubic-bezier(.2,.8,.2,1) var(--at) both}
+.shot.cut{animation:show var(--len) linear var(--at)} /* 블러 없이 바로 바뀌는 컷 — 첫 3초는 이것만 */
+.shot::after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.4),transparent 17%,transparent 36%,rgba(0,0,0,.28) 48%,rgba(0,0,0,.28) 56%,transparent 68%,transparent 84%,rgba(0,0,0,.4))}
+@keyframes whip{from{filter:blur(22px) brightness(1.3)}}
+.depth{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cam{position:absolute;left:0;top:0;width:var(--w);height:var(--h);background:var(--img) 0 0/100% 100% no-repeat;transform-origin:var(--o,0 0);
+  animation:cam var(--len) cubic-bezier(.35,0,.65,1) var(--at) both}
+@keyframes cam{from{transform:translate(var(--x0,0px),var(--y0,0px)) scale(var(--s0,1))}to{transform:translate(var(--x1,0px),var(--y1,0px)) scale(var(--s1,1))}}
+.cam.soft{filter:blur(8px) brightness(.45)}
+.cam.lin{animation-timing-function:linear} /* 끝 장면: 마지막 프레임까지 같은 빠르기로 */
+/* 작은 사진은 가로 띠로 (같은 사진 .cam.soft를 바탕에 깐다) */
+.strip{position:absolute;left:0;width:1080px;height:var(--sh);top:var(--top);overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.5);animation:stripin .45s cubic-bezier(.2,.8,.2,1) calc(var(--at) + var(--d,0s)) both}
+@keyframes stripin{from{transform:translateX(var(--from,0px))}}
+
+/* 위: 고지 */
+.disc{position:absolute;left:60px;width:840px;top:200px;padding:12px 22px 10px;border-radius:18px;background:rgba(0,0,0,.5);color:rgba(255,255,255,.92);font-size:26px;line-height:1.4}
+/* 가운데: 첫 한마디(첫 장면) · 자막 = 작은 주아 한 줄(.small) + 큰 낱말 한 줄(.big, Black Han Sans) (+ 꼭 필요할 때 이름표·작은 조건).
+   쓰는 법·크기·수 고르기는 머리 주석 「자막 타이포」 */
+.ask,.line,.sub{text-shadow:0 0 3px rgba(0,0,0,.9),0 3px 10px rgba(0,0,0,.7),0 0 30px rgba(0,0,0,.45)}
+.ask{position:absolute;left:180px;width:720px;top:var(--y,760px);text-align:center;font-size:104px;line-height:1.12}
+.ask b{display:block;font-weight:400;animation:up var(--dur,.5s) cubic-bezier(.2,.8,.2,1) var(--t) both}
+.say{position:absolute;left:180px;width:720px;top:var(--y,760px);text-align:center}
+.label{display:inline-block;padding:12px 32px 6px;border-radius:999px;background:var(--point);color:var(--on-point);font-size:48px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.line{margin-top:16px;line-height:1.15}
+.ask .small{font-size:90px}
+.line.small{font-size:72px}
+.big{font-family:'Black Han Sans',sans-serif;font-size:var(--fs,220px);line-height:1;letter-spacing:-.02em}
+.line.big{margin-top:6px}
+.sub{margin-top:14px;font-size:40px;text-wrap:balance;color:rgba(255,255,255,.94)}
+.say.dark .line{text-shadow:0 0 4px rgba(0,0,0,.95),0 4px 16px rgba(0,0,0,.8),0 0 60px rgba(0,0,0,.65)} /* 밝은 사진 위 */
+.say .label{animation:pop .45s cubic-bezier(.3,1.6,.5,1) calc(var(--at) + var(--d,0s)) both}
+.say .sub{animation:fade .5s ease calc(var(--at) + var(--d,0s) + .8s) both}
+/* 형광펜: 큰 낱말 <em> 뒤 띠(::before)가 0.18초에 쓸린다 — 글자 아래 42%, 반듯하게 (2026-11-19, 그 전에는 ±3도). --e = 띠가 들어오는 때 (수마다 기본값) */
+.big em{position:relative;isolation:isolate;display:inline-block;padding:0 .06em;margin:0 -.03em}
+.big em::before{content:"";position:absolute;z-index:-1;left:-.02em;right:-.02em;top:47%;height:42%;border-radius:.05em;background:var(--point);
+  transform:scaleX(0);transform-origin:0 50%;animation:band .18s cubic-bezier(.5,0,.2,1) calc(var(--at) + var(--d,0s) + var(--e,.5s)) both}
+@keyframes band{to{transform:scaleX(1)}}
+/* 움직임(수). 들어오는 움직임은 안쪽(.big·.c·em)에, 나가는 움직임은 바깥 상자(.ask·.say)에 — 한 요소에 transform 애니메이션 둘이 겹치지 않게.
+   나가기는 장면 끝(--at + --len) 0.22~0.42초 전에 시작하고 forwards로만 채운다 */
+/* 착지 (첫 장면): 0초에 125%로 꽉 차 있다가(0초 프레임에 글자가 다 보인다) 0.36초에 찌그러지며 내려앉음 → 위로 튕겨 나감 */
+.ask.land{--e:.22s;animation:outup .24s cubic-bezier(.5,0,1,.5) calc(var(--at) + var(--len) - .26s) forwards}
+.ask.land>span{display:block;transform-origin:50% 55%;animation:land .36s linear var(--at) both}
+@keyframes land{0%{transform:scale(1.25);animation-timing-function:cubic-bezier(.5,0,.9,.6)}55%{transform:scale(1.04,.9);animation-timing-function:ease-out}78%{transform:scale(.98,1.04)}100%{transform:none}}
+@keyframes outup{from{transform:none;opacity:1}to{transform:translateY(-520px) scale(.75);opacity:0}}
+/* A 쿵: 위에서 떨어져 0.25초에 쿵 — 찌그러졌다 펴짐 → 아래로 떨어짐 */
+.say.slam{--e:.45s;animation:outdown .26s cubic-bezier(.5,0,1,.5) calc(var(--at) + var(--len) - .28s) forwards}
+.say.slam .label,.say.slam .small{animation:pop .35s cubic-bezier(.3,1.6,.5,1) calc(var(--at) + var(--d,0s) + .25s) both} /* 떨어지는 낱말이 이름표 위를 지나가지 않게 쿵 뒤에 */
+.say.slam .big{transform-origin:50% 85%;animation:slam .52s linear calc(var(--at) + var(--d,0s)) both}
+@keyframes slam{0%{transform:translateY(-1050px) scale(.9,1.3);animation-timing-function:cubic-bezier(.55,0,1,.7)}
+  48%{transform:translateY(0) scale(1.22,.74);animation-timing-function:cubic-bezier(.2,.8,.3,1)}70%{transform:scale(.95,1.07)}86%{transform:scale(1.02,.98)}100%{transform:none}}
+@keyframes outdown{from{transform:none}to{transform:translateY(1150px) rotate(9deg)}}
+/* B 날아옴: 글자마다 다른 방향·회전으로 날아와 0.38초 안에 맞춰짐 → 왼쪽으로 밀려남. 세 글자까지.
+   글자 나누기(<span class="c">)와 방향(--i·--fx·--fy·--fr)은 맨 아래 script가 씨앗으로 정한다 */
+.say.fly{--e:.5s;animation:outleft .22s cubic-bezier(.5,0,1,.5) calc(var(--at) + var(--len) - .24s) forwards}
+.say.fly .small{animation:up .3s cubic-bezier(.2,.8,.2,1) calc(var(--at) + var(--d,0s)) both}
+.say.fly .c{display:inline-block;animation:flyin .3s cubic-bezier(.2,.9,.3,1.12) calc(var(--at) + var(--d,0s) + .08s + var(--i) * .04s) both}
+@keyframes flyin{0%{opacity:0;transform:translate(var(--fx),var(--fy)) rotate(var(--fr)) scale(1.7)}30%{opacity:1}}
+@keyframes outleft{from{transform:none}to{transform:translateX(-1300px) skewX(16deg)}}
+/* C 솟아오름: 흰 선이 그어지고 그 아래에서 낱말이 솟음 (.big 아래 14% = 글자 바닥 근처에서 자른다) → 선 아래로 다시 들어감 */
+.say.rise{--e:.5s}
+.say.rise .big{position:relative;clip-path:inset(-40% -30% 14% -30%)}
+.say.rise .big::after{content:"";position:absolute;left:50%;bottom:14%;width:620px;height:9px;margin-left:-310px;border-radius:5px;background:#fff;
+  transform:scaleX(0);animation:rule .2s cubic-bezier(.3,0,.2,1) calc(var(--at) + var(--d,0s)) both}
+@keyframes rule{to{transform:scaleX(1)}}
+.say.rise .big em{animation:risein .36s cubic-bezier(.2,.9,.25,1.12) calc(var(--at) + var(--d,0s) + .18s) both,sinkout .2s cubic-bezier(.6,0,1,.6) calc(var(--at) + var(--len) - .24s) forwards}
+@keyframes risein{from{transform:translateY(90%)}}
+@keyframes sinkout{from{transform:none}to{transform:translateY(90%)}}
+.say.rise .label,.say.rise .small,.say.rise .sub{animation-name:pop,outfade;animation-duration:.45s,.2s;animation-timing-function:cubic-bezier(.3,1.6,.5,1),ease-in;
+  animation-delay:calc(var(--at) + var(--d,0s)),calc(var(--at) + var(--len) - .24s);animation-fill-mode:both,forwards}
+@keyframes outfade{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-50px)}}
+/* D 뚫고 지나감: 툭 튀어나옴 → 끝 0.42초에 6배로 커지며 화면을 뚫고 다음 장면(끝 격자)으로. 이름표가 있으면 transform-origin 세로를 큰 낱말 가운데로 고친다 */
+.say.through{--e:.4s;transform-origin:50% 66%;animation:through .42s cubic-bezier(.7,0,1,.6) calc(var(--at) + var(--len) - .42s) forwards}
+.say.through .small{animation:fade .3s ease calc(var(--at) + var(--d,0s)) both}
+.say.through .big{animation:pop .4s cubic-bezier(.3,1.7,.5,1) calc(var(--at) + var(--d,0s) + .05s) both}
+@keyframes through{0%{transform:none;opacity:1}60%{opacity:1}100%{transform:scale(6);opacity:0}}
+
+/* 끝: 프로필 링크 */
+.link{position:absolute;left:0;width:1080px;top:var(--y,1000px);display:flex;justify-content:center;animation-delay:calc(var(--at) + var(--d))}
+.link b{display:flex;align-items:center;gap:20px;padding:20px 22px 16px 44px;border-radius:999px;background:var(--point);color:var(--on-point);font-weight:400;font-size:62px;box-shadow:0 20px 50px rgba(0,0,0,.45);transform:rotate(-2deg)}
+.link i{display:grid;place-items:center;width:80px;height:80px;border-radius:50%;background:#fff;color:var(--point);font-size:56px;line-height:1;padding-top:6px}
+.dm{position:absolute;left:180px;width:720px;text-wrap:balance;top:var(--y,1150px);text-align:center;font-size:34px;color:rgba(255,255,255,.94);text-shadow:0 0 3px rgba(0,0,0,.9),0 3px 10px rgba(0,0,0,.7)}
+/* 움직임 효과 (2026-11-16, 사람: "김·물결 반짝임을 코드로 직접 얹기" · "별이나 전등도 반짝반짝" · "컨텐츠에 맞게 적절한 효과").
+   AI 없이 CSS로만 — 사진 픽셀은 그대로 두고 위에 겹친다. **사진에 실제로 찍힌 것 위에만** 그것에 맞는 효과를 쓴다:
+     | 사진에 찍힌 것                          | 효과                                   | 하지 말 것                                                  |
+     | 따뜻한 물 (온천·노천탕·스파·온수풀)      | 김 .steam + 물결 빛 .shimmer            | 차가운 물(수영장·바다)에 김 · 탕을 덮어 윤곽을 가리기        |
+     | 물 (수영장·풀빌라 풀·탕의 수면)          | 물결 빛 .shimmer                        | 물 밖(돌턱·바닥)·물 위에 뜬 물건으로 번지게 (--clip으로 자른다) · 거품 많은 흰 물(안 보임) |
+     | 밤의 별·창문·조명                        | 반짝임 .lights (lights.mjs가 찾은 자리만) | 손으로 점 찍기 · 없는 별·불빛                                |
+     | 불 (불멍·화로·바베큐 숯불)              | 불꽃 일렁임 .fire                        | 불이 안 붙은 화로·그릴 · 불을 키우거나 번지게                  |
+     | 나중에 더할 것 — 그 상품이 올 때         | 분수·폭포 물 흐름 · 바다 윤슬 등          |                                                              |
+   공통 금지: 사진에 없는 것(눈·비·별·불빛·사람·음식·불)을 새로 만들지 않는다 · 탕·시설 모양을 바꾸거나 가리지 않는다 · AI를 쓰지 않는다
+     (CLAUDE.md 3장 「실제와 다른 광고」 · 4장 2.5D 메모 — 특수효과라 AI 표시 대상이 아니라고 본다).
+   어디에 두나: 2.5D 컷(img.depth)은 사진 다음 줄에 두고 --push로 카메라가 다가가는 만큼 같이 커지게 한다 (in 움직임이면 1 + .08 × 세기, 예 세기 1 → 1.08).
+     CSS 카메라 컷(.cam)은 .cam 안에 두면 카메라를 저절로 따라간다 — 좌표는 .cam 상자 기준 (사진 px × --w ÷ 사진 가로). 띠 사진도 띠의 .cam 안에.
+   김   <div class="steam" style="--x:0px;--y:1300px;--w:1080px;--h:240px"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          --x·--y·--w·--h = 김이 피어오를 물 표면. 물 위에 옅은 김이 깔려 숨 쉬듯 일렁이고, 가는 김 줄기 9개가 흔들리며 --rise(기본 320px)만큼 올라 흩어진다.
+          세기 --k (기본 .55 · .35 ~ .7). 줄기마다 크기·빠르기·흔들림·진하기가 달라 똑같이 되풀이되지 않고, 0초 프레임에도 이미 올라가고 있다.
+          흰 김이라 어두운 물·벽·나무 앞에서 잘 보이고, 햇빛 든 밝은 실내(흰 벽·밝은 물) 앞에서는 거의 안 보인다 — 그런 컷은 물결이 움직임을 맡는다.
+     물결 <div class="shimmer" style="--x:0px;--y:1150px;--w:1080px;--h:770px;--clip:polygon(0 0,100% 0,100% 100%,0 100%)"></div>
+          상자 = 사진 속 물 전체 (위 끝 = 물의 먼 쪽 끝). 빛 무늬가 상자 전체에 깔리고 위 30%는 흐려지며 끝나니, 상자 위 끝을 물 끝보다 조금 위에 둬도 된다.
+          물 모양·물 위에 뜬 튜브 같은 물건은 --clip으로 잘라 낸다 (상자 기준 %). 무늬는 멀수록(위로 갈수록) 작아지고, 두 겹이 다른 쪽으로 쉬지 않고
+          흘러가며 번갈아 밝아져서 1.4초 컷에서도 움직임이 보인다. 상자 크기와 상관없이 같은 모양이다 (.cam 안의 사진 좌표 상자도).
+          세기 --k (기본 .55). 밝은 파란 타일 물에서도 보인다 — 더 또렷하게 하려면 .6까지. 거품이 많은 흰 물에는 안 보이니 쓰지 않는다 (김만).
+          ★ **욕조·탕이 네모가 아니면(비스듬히 찍힌 사다리꼴 욕조, 둥근 탕) --clip 다각형은 필수다** (2026-11-23 No.271 — 네모 상자 그대로 두어
+            물결이 욕조 테두리·앞면·돌벽까지 번졌다. 사람: "물결 움직임이 너무 삐져나왔는데"). 다각형 = 물이 보이는 면의 모서리들이다.
+            안쪽 테두리(물과 욕조 윗면이 만나는 선)를 따라 찍고, 테두리 위·앞면·벽·바닥에는 한 점도 두지 않는다. 테두리에서 1~2%쯤 안으로 들인다.
+          점 찾는 법 — 상자를 그대로 잘라 10% 눈금을 그으면 눈금이 곧 --clip의 %다 (먼저 한 번 녹화해 프레임을 쓴다. 컷 시작 0.4초 뒤 — 흐림이 끝난 때):
+            2.5D·화면 좌표 상자:  ffmpeg -ss <컷 시작+0.4> -i motion.mp4 -frames:v 1 -vf "crop=<--w>:<--h>:<--x>:<--y>,drawgrid=w=iw/10:h=ih/10:t=2:c=yellow" 상자.png
+            .cam 안 상자 (카메라 좌표 = 사진 px × --w ÷ 사진 가로):  ffmpeg -i photo-N.jpg -vf "scale=<cam --w>:<cam --h>,crop=<--w>:<--h>:<--x>:<--y>,drawgrid=w=iw/10:h=ih/10:t=2:c=yellow" 상자.png
+            물이 상자 위 끝보다 위로 이어지면 상자를 위로 키운다 (위 30%는 흐려지니). 2.5D는 --push로 상자와 다각형이 같이 커지니 컷 끝 프레임도 한 번 본다.
+          물이 작거나 하얗게 날아가 물결이 어울리지 않는 컷은 물결을 빼도 된다.
+     불빛 <div class="lights"><i style="--x:612px;--y:1180px"></i><i style="--x:700px;--y:1210px;--s:44px;--t:3.1s;--dl:-1.2s"></i>…</div>
+          사진에 찍혀 있는 불빛·별 자리마다 <i> 하나 (.cam 안이면 .cam 좌표). 크기 --s(기본 36px) · 깜빡임 길이 --t(기본 2.4초) · 시작 --dl을
+          점마다 다르게 해서 같은 박자로 깜빡이지 않게 한다. 세기 --k (기본 .85). 자리는 손으로 찍지 않고
+          node tools/motion/lights.mjs <사진> <--w> <--h> <보이는 x 시작 = −--x0>  로 사진 속 밝은 점을 찾아 나온 줄을 그대로 붙인다 (확인 그림도 나온다).
+     불꽃 <div class="fire" style="--x:1950px;--y:860px;--w:700px;--h:500px"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          상자 = 사진 속 불길이 보이는 자리 (불 바닥이 상자 아래쪽). 불 위의 따뜻한 빛이 고르지 않게 밝아졌다 어두워지고, 불길 자리가 좌우로 살짝 일렁이며,
+          작은 불티 6개가 --rise(기본 220px)만큼 올라 사라진다. 세기 --k (기본 .5 · .3 ~ .7). 불길 밖(의자·나무·바닥)으로 빛이 크게 번지지 않게 상자를 불에 맞춘다.
+   세기 기준: 김 --k .7 · 물결 .6 · 불꽃 .7을 넘기지 않는다 (사진이 효과에 묻히면 안 된다). --rise는 탕·불 위 벽·하늘까지만. */
+.steam,.shimmer{position:absolute;left:var(--x);top:var(--y);width:var(--w);height:var(--h);pointer-events:none;
+  transform-origin:calc(540px - var(--x)) calc(960px - var(--y));animation:fxpush var(--len) linear var(--at) both}
+@keyframes fxpush{from{transform:scale(1)}to{transform:scale(var(--push,1))}}
+/* 김: 물 위에 깔린 옅은 김(::before) + 흔들리며 오르는 줄기 9개 */
+.steam::before{content:"";position:absolute;left:-6%;right:-6%;bottom:-8%;height:70%;border-radius:50%;
+  background:radial-gradient(closest-side,rgba(255,255,255,calc(var(--k,.55) * .55)),rgba(255,255,255,0));filter:blur(20px);
+  animation:mist 6.5s ease-in-out -2s infinite alternate}
+@keyframes mist{from{opacity:.55;transform:translateX(-3%) scaleY(.85)}to{opacity:1;transform:translateX(3%) scaleY(1.1)}}
+.steam i{position:absolute;bottom:var(--b,12%);left:var(--l);width:var(--s);height:calc(var(--s) * 1.5);margin-left:calc(var(--s) / -2);border-radius:50%;
+  background:radial-gradient(closest-side,rgba(255,255,255,calc(var(--k,.55) * var(--a,1))),rgba(255,255,255,0));filter:blur(18px);opacity:0;
+  animation:wisp var(--t) cubic-bezier(.3,.1,.6,1) var(--dl) infinite}
+@keyframes wisp{
+  0%{opacity:0;transform:translate(0,0) scale(.45,.35) rotate(0)}
+  18%{opacity:1}
+  55%{opacity:.75;transform:translate(var(--dx1),calc(var(--rise,320px) * -.5)) scale(.9,.8) rotate(var(--r,6deg))}
+  100%{opacity:0;transform:translate(var(--dx2),calc(var(--rise,320px) * -1)) scale(1.7,1.25) rotate(calc(var(--r,6deg) * -1))}}
+.steam i:nth-child(1){--l:9%;--s:150px;--t:4.1s;--dl:-.6s;--dx1:22px;--dx2:-10px;--b:8%;--a:.9;--r:7deg}
+.steam i:nth-child(2){--l:24%;--s:190px;--t:5.3s;--dl:-3.1s;--dx1:-28px;--dx2:16px;--b:22%;--a:.7;--r:-5deg}
+.steam i:nth-child(3){--l:37%;--s:130px;--t:3.6s;--dl:-1.7s;--dx1:14px;--dx2:34px;--b:4%;--a:1;--r:9deg}
+.steam i:nth-child(4){--l:51%;--s:210px;--t:5.9s;--dl:-4.4s;--dx1:-18px;--dx2:-40px;--b:18%;--a:.65;--r:-8deg}
+.steam i:nth-child(5){--l:63%;--s:160px;--t:4.5s;--dl:-2.2s;--dx1:26px;--dx2:6px;--b:10%;--a:.95;--r:6deg}
+.steam i:nth-child(6){--l:77%;--s:180px;--t:4.9s;--dl:-.2s;--dx1:-12px;--dx2:-30px;--b:26%;--a:.75;--r:-6deg}
+.steam i:nth-child(7){--l:90%;--s:140px;--t:3.9s;--dl:-2.9s;--dx1:18px;--dx2:28px;--b:6%;--a:.85;--r:8deg}
+.steam i:nth-child(8){--l:44%;--s:120px;--t:3.3s;--dl:-1.1s;--dx1:-10px;--dx2:20px;--b:30%;--a:.6;--r:-9deg}
+.steam i:nth-child(9){--l:70%;--s:125px;--t:3.8s;--dl:-3.5s;--dx1:12px;--dx2:-16px;--b:2%;--a:1;--r:5deg}
+/* 물결: 노이즈 등고선(이음매 없는 SVG 타일) 두 겹을 물 위에 눕혀 깐다 — 위(먼 쪽)로 갈수록 작다. 두 겹이 다른 쪽으로 흘러가며 번갈아 밝아진다.
+   2026-11-17 고침: 52도로 눕힌 판이 상자 맨 아래 띠(200~350px)에만 그려지고 위 끝이 직선으로 끊겼다 · 9~12초 주기라 1.4초 컷에서 멈춰 보였다.
+   이제 판의 원근(perspective)과 높이를 상자 높이(cqh)에 맞춰서 상자가 크든 작든(.cam 안의 큰 상자도) 상자 전체에 깔리고,
+   위 30%는 흐려지며 끝나고 양옆 6%도 흐려진다. 흐름은 멈추지 않는 등속(6초·8초에 한 바퀴), 밝기는 1.7초·2.3초 박자로 번갈아 바뀐다. */
+.shimmer{overflow:hidden;clip-path:var(--clip,none);mix-blend-mode:screen;container-type:size;
+  -webkit-mask-image:linear-gradient(transparent,#000 30%),linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent);-webkit-mask-composite:source-in;
+  mask-image:linear-gradient(transparent,#000 30%),linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent);mask-composite:intersect}
+/* 판 높이 2.8 × 상자(위로 −170%, 아래로 −10%)를 40도로 눕히고 원근 250cqh로 보면 상자 위 끝보다 조금 더 올라가고, 위 끝에서도 판 너비(2배)가 상자보다 넓다 */
+.shimmer::before,.shimmer::after{content:"";position:absolute;left:-50%;right:-50%;top:-170%;bottom:-10%;transform-origin:50% 100%;
+  transform:perspective(250cqh) rotateX(40deg);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320'%3E%3Cfilter id='c' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.016' numOctaves='2' seed='5' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='table' tableValues='0 0 0 0 0 0 0 0 .95 0 0 0 .95 0 0 0 0 0 0 0 0'/%3E%3C/feComponentTransfer%3E%3CfeGaussianBlur stdDeviation='1.1'/%3E%3C/filter%3E%3Crect width='320' height='320' filter='url(%23c)'/%3E%3C/svg%3E") 0 0/420px 420px;
+  opacity:var(--k,.55);animation:flow1 6s linear infinite,breathe1 1.7s ease-in-out infinite alternate}
+.shimmer::after{background-size:560px 560px;animation:flow2 8s linear -3s infinite,breathe2 2.3s ease-in-out -.8s infinite alternate}
+@keyframes flow1{to{background-position:420px 420px}}
+@keyframes flow2{to{background-position:-560px 560px}}
+@keyframes breathe1{from{opacity:calc(var(--k,.55) * .45)}to{opacity:var(--k,.55)}}
+@keyframes breathe2{from{opacity:var(--k,.55)}to{opacity:calc(var(--k,.55) * .4)}}
+/* 불빛·별: 사진에 찍힌 밝은 점 위에서만 은은하게 깜빡인다 (점마다 길이·시작이 달라 박자가 맞지 않게) */
+.lights{position:absolute;inset:0;pointer-events:none}
+.lights i{position:absolute;left:var(--x);top:var(--y);width:var(--s,36px);height:var(--s,36px);margin:calc(var(--s,36px) / -2) 0 0 calc(var(--s,36px) / -2);
+  background:radial-gradient(closest-side,rgba(255,252,240,.95),rgba(255,244,220,.4) 30%,rgba(255,240,210,0) 70%),
+    linear-gradient(90deg,rgba(255,255,255,0) 47%,rgba(255,255,255,.8) 50%,rgba(255,255,255,0) 53%),
+    linear-gradient(rgba(255,255,255,0) 47%,rgba(255,255,255,.8) 50%,rgba(255,255,255,0) 53%);
+  -webkit-mask-image:radial-gradient(closest-side,#000 40%,transparent);mask-image:radial-gradient(closest-side,#000 40%,transparent);
+  mix-blend-mode:screen;opacity:0;animation:twinkle var(--t,2.4s) ease-in-out var(--dl,0s) infinite}
+@keyframes twinkle{0%,100%{opacity:.08;transform:scale(.55) rotate(0)}45%{opacity:var(--k,.85);transform:scale(1) rotate(10deg)}60%{opacity:calc(var(--k,.85) * .7)}}
+/* 불꽃: 불 위 따뜻한 빛(::before)이 길이가 다른 두 박자로 고르지 않게 밝아졌다 어두워지고, 불길 자리(::after)가 좌우로 일렁이며, 불티(i)가 오른다 */
+.fire{position:absolute;left:var(--x);top:var(--y);width:var(--w);height:var(--h);pointer-events:none;
+  transform-origin:calc(540px - var(--x)) calc(960px - var(--y));animation:fxpush var(--len) linear var(--at) both}
+.fire::before{content:"";position:absolute;left:-25%;right:-25%;top:-20%;bottom:-15%;border-radius:50%;mix-blend-mode:screen;filter:blur(14px);
+  background:radial-gradient(50% 55% at 50% 62%,rgba(255,150,60,calc(var(--k,.5) * .55)),rgba(255,110,30,calc(var(--k,.5) * .25)) 55%,rgba(255,100,20,0));
+  animation:flick1 1.9s linear infinite,flick2 3.1s linear -1.2s infinite}
+@keyframes flick1{0%{opacity:.7}9%{opacity:.95}17%{opacity:.6}26%{opacity:.88}38%{opacity:.55}47%{opacity:1}58%{opacity:.68}69%{opacity:.9}81%{opacity:.58}92%{opacity:.85}100%{opacity:.7}}
+@keyframes flick2{0%,100%{transform:scale(1)}23%{transform:scale(1.06,1.1)}51%{transform:scale(.96,.94)}77%{transform:scale(1.04,1.07)}}
+.fire::after{content:"";position:absolute;left:15%;right:15%;top:5%;bottom:20%;border-radius:45% 45% 40% 40%;mix-blend-mode:overlay;filter:blur(8px);transform-origin:50% 100%;
+  background:radial-gradient(50% 60% at 50% 70%,rgba(255,200,110,calc(var(--k,.5) * 1.1)),rgba(255,140,40,calc(var(--k,.5) * .4)) 60%,rgba(255,120,40,0));
+  animation:sway 1.3s ease-in-out infinite alternate,flick1 2.4s linear -.7s infinite}
+@keyframes sway{0%{transform:skewX(-4deg) scaleY(.95)}50%{transform:skewX(2deg) scaleY(1.05)}100%{transform:skewX(5deg) scaleY(.98)}}
+.fire i{position:absolute;bottom:var(--b,35%);left:var(--l);width:var(--s,6px);height:var(--s,6px);border-radius:50%;opacity:0;
+  background:radial-gradient(closest-side,#fff6d8,#ffb347 60%,rgba(255,140,40,0));box-shadow:0 0 6px 2px rgba(255,150,50,.7);
+  animation:ember var(--t) ease-out var(--dl) infinite}
+@keyframes ember{0%{opacity:0;transform:translate(0,0) scale(1)}12%{opacity:var(--k2,.95)}100%{opacity:0;transform:translate(var(--dx),calc(var(--rise,220px) * -1)) scale(.4)}}
+.fire i:nth-child(1){--l:38%;--t:1.9s;--dl:-.3s;--dx:-24px;--s:6px}
+.fire i:nth-child(2){--l:52%;--t:2.6s;--dl:-1.4s;--dx:18px;--s:5px;--b:45%}
+.fire i:nth-child(3){--l:46%;--t:2.2s;--dl:-2s;--dx:-8px;--s:7px;--b:30%}
+.fire i:nth-child(4){--l:60%;--t:1.7s;--dl:-.9s;--dx:30px;--s:4px;--b:40%}
+.fire i:nth-child(5){--l:42%;--t:2.9s;--dl:-2.5s;--dx:12px;--s:5px;--b:50%}
+.fire i:nth-child(6){--l:56%;--t:2.4s;--dl:-.1s;--dx:-30px;--s:6px;--b:38%}
+/* 끝 모아 보기 (2026-11-17, 스터디 S34 — 사람: "끝장면 격자는 좋네", 생생 기본): 밤 외관이 격자 왼쪽 위 칸으로 줄어들고(14.0~14.7초),
+   영상에 나온 컷이 나머지 칸에 차례로 들어온 뒤(14.25~14.85초) 그 아래에 끝 부탁. 고지는 그대로 맨 위.
+     끝 컷 .shot에 tocell 클래스와 --gd(줄어들기 시작, 장면 안 초) · --cx·--cy(칸 왼쪽 위) · --cs(줄일 배율 = 칸 가로 480 ÷ 1080)를 준다.
+     칸은 480×270, 2열 × 3줄 (x 40·560, y 310·600·890) — 끝 부탁 글자는 바로 아래 1180부터.
+   칸에 넣을 컷 고르기: 영상에 실제로 나온 컷만 다섯 장 (밤 외관은 이미 왼쪽 위). 따뜻한 물 첫 컷 · 객실 · 시설처럼 서로 다른 장면을 고르고,
+     같은 사진을 두 칸에 넣지 않는다. 나온 컷이 다섯보다 적으면 남는 칸을 지우고, 셋째 줄이 통째로 비면 끝 부탁 세 줄(--y)을 290px 올린다.
+   간판·글자·사람이 든 컷 자르기: 사진을 칸보다 크게 키우고(--bs:가로px 세로px, 사진 비율 그대로) --bp를 음수 px로 밀어 보일 곳만 칸에 온다.
+     예: 영상에서 오른쪽 37%만 썼던 3:2 사진 → --bs:1280px 853px;--bp:-800px -560px (오른쪽 아래만). 그래도 이름이 보이면 그 컷은 빼고 다른 컷을 넣는다. */
+.shot.tocell{transform-origin:0 0;animation:show var(--len) linear var(--at),whip .35s cubic-bezier(.2,.8,.2,1) var(--at) both,tocell .7s cubic-bezier(.6,0,.2,1) calc(var(--at) + var(--gd,1s)) both}
+/* 고르게 줄인 뒤 16:9로 잘라 칸에 맞춘다 (늘어나지 않게): 1080×1920 → ×--cs, 위아래 656px씩 잘라 1080×608 → 480×270 */
+@keyframes tocell{from{transform:none;clip-path:inset(0 0 0 0 round 0)}to{transform:translate(var(--cx),calc(var(--cy) - 656px * var(--cs))) scale(var(--cs));clip-path:inset(656px 0 656px 0 round 40px)}}
+.cell{position:absolute;left:var(--x);top:var(--y);width:480px;height:270px;border-radius:18px;background:var(--img) var(--bp,50% 50%)/var(--bs,cover) no-repeat;
+  box-shadow:0 14px 34px rgba(0,0,0,.45);animation:cellin .5s cubic-bezier(.3,1.3,.5,1) calc(var(--at) + var(--d,0s)) both}
+@keyframes cellin{from{opacity:0;transform:scale(.6)}}
+/* 인트로 — 글자 속 사진 (머리 주석 「인트로」). 문장 하나 = .introbox 하나 = 사진 세 장(.scene 안의 .cam) + 글자 판(.intro).
+   .intro = 검은 판 + 흰 글자를 mix-blend-mode:multiply로 얹어 흰 글자 자리만 아래 사진이 보인다. isolation으로 그 문장 사진에만 섞인다.
+   판은 화면의 두 배(2160×3840)라 9배로 커지며 사라질 때도 가장자리가 보이지 않는다. 글자 가운데 = 화면 가운데(540, 960) */
+.introbox{isolation:isolate}
+.intro{position:absolute;left:-540px;top:-960px;width:2160px;height:3840px;background:#000;mix-blend-mode:multiply;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-family:'Black Han Sans',sans-serif;color:#fff;line-height:.98;letter-spacing:-.03em;text-align:center;transform-origin:50% 50%}
+.intro.go{animation:punch .35s cubic-bezier(.55,0,.85,.35) calc(var(--at) + var(--pt,.85s)) forwards}
+.intro span{display:block;animation:tuk .24s cubic-bezier(.3,1.6,.5,1) var(--at) both}
+.intro .l2{margin-top:10px}
+.intro.first span{animation:none} /* 첫 문장은 0초 프레임부터 글자 전체가 화면 안에 (1.16배로 시작하면 끝이 잘렸다 — 271 3차) */
+@keyframes tuk{from{transform:scale(1.16)}}
+@keyframes punch{0%{transform:scale(1);opacity:1}65%{opacity:1}100%{transform:scale(9);opacity:0}}
+/* 끝 — 링크 찾는 길 (머리 주석 「끝」): 격자 위에 판(.steps)이 덮이고 ①②③ 줄(.stp)이 차례로 올라온다. 손가락(.tap)은 --tp에 눌러 물결이 퍼지고,
+   ③의 내 줄(.it.me)이 같은 때 포인트 색으로 바뀐다. 글자는 x 100~860 */
+.steps{position:absolute;left:40px;width:1000px;top:290px;height:860px;border-radius:40px;background:rgba(12,22,38,.97);box-shadow:0 30px 80px rgba(0,0,0,.6);
+  animation:pop .45s cubic-bezier(.3,1.4,.5,1) var(--at) both}
+.stp{position:absolute;left:60px;width:800px;top:var(--y);animation:up .4s cubic-bezier(.2,.8,.2,1) calc(var(--at) + var(--d)) both}
+.stp .lb{font-size:46px;color:#fff}.stp .lb b{font-weight:400;color:var(--hi)}
+.stp .row{display:flex;align-items:center;gap:26px;margin-top:18px}
+.av{width:120px;height:120px;border-radius:50%;background:linear-gradient(135deg,var(--point),#ffb27a);display:grid;place-items:center;font:400 64px/1 'Black Han Sans';color:#fff;flex:none}
+.pn b{display:block;font-weight:400;font-size:62px}.pn i{display:block;font-size:34px;color:rgba(255,255,255,.7);margin-top:6px}
+.chip{display:inline-flex;align-items:center;gap:16px;padding:22px 34px 16px;border-radius:999px;background:#fff;color:#16263c;font-size:44px}
+.lst{margin-top:18px;border-radius:26px;background:rgba(255,255,255,.08);padding:14px}
+.it{display:flex;align-items:center;gap:22px;height:88px;padding:0 16px;border-radius:18px}
+.it+.it{margin-top:8px}
+.it .th{width:76px;height:76px;border-radius:14px;background:rgba(255,255,255,.18) center/cover;flex:none}
+.it .bar{height:26px;width:var(--bw,380px);border-radius:13px;background:rgba(255,255,255,.18)}
+.it.me{font-size:44px;animation:pick .45s cubic-bezier(.3,1.5,.5,1) calc(var(--at) + var(--tp)) both}
+@keyframes pick{to{background:var(--point);color:var(--on-point);transform:scale(1.04)}}
+.tap{position:absolute;left:var(--x);top:var(--y);width:0;height:0;opacity:0;animation:tapshow 1.1s linear calc(var(--at) + var(--tp) - .35s) both}
+@keyframes tapshow{0%{opacity:0}12%,85%{opacity:1}100%{opacity:0}}
+.tap::before{content:"";position:absolute;left:-60px;top:-60px;width:120px;height:120px;border-radius:50%;border:8px solid #fff;opacity:0;
+  animation:ripple .5s ease-out calc(var(--at) + var(--tp)) both}
+@keyframes ripple{0%{opacity:.95;transform:scale(.3)}100%{opacity:0;transform:scale(1.6)}}
+.tap i{position:absolute;left:-30px;top:-14px;font:110px/1 'Segoe UI Emoji',sans-serif;transform-origin:30% 10%;
+  animation:press .7s cubic-bezier(.3,.8,.3,1) calc(var(--at) + var(--tp) - .35s) both;filter:drop-shadow(0 8px 14px rgba(0,0,0,.6))}
+@keyframes press{0%{transform:translate(60px,90px)}50%{transform:none}57%{transform:scale(.84)}70%{transform:none}100%{transform:none}}
+</style></head>
+<body data-duration="20.8" data-voice="1.7b 또렷하고 경쾌하게, 광고 내레이션처럼" data-sfx="0.05 thud .55, 1.154 pop .45, 2.308 pop .45, 3.25 whoosh .7, 4.3 swoosh .45, 6.9 swoosh .45, 9.5 swoosh .45, 12.1 swoosh .45, 14.5 whoosh .75, 15.4 ding .55, 15.5 swoosh .35, 15.8 pop .22, 16.1 pop .2, 16.4 pop .2, 17.05 swoosh .4, 17.45 click .55, 18.1 click .55, 18.85 click .55, 18.9 ding .45">
+
+<!-- ── 사진 (컷마다 하나. 실내는 2.5D img, 바깥은 CSS .cam) ── -->
+<!-- 01 첫 컷 (2.4~4.3초): 인트로 셋째 문장의 마지막 사진(photo-9). 3.25초에 글자 속으로 뚫고 들어가면 화면 가득 이어진다.
+     아래 인트로 ㉢ 셋째 .cam과 같은 값 — 둘을 같이 고친다. --o = (540 − --x0)px 960px (화면 가운데로 다가감). 따뜻한 물이면 생생처럼 김·물결을 .cam 안에 -->
+<div class="shot cut" style="--at:2.4s;--len:1.9s"><div class="cam ph" data-label="첫 컷 (㉢ 셋째와 같은 사진)" style="--at:2.4s;--len:1.9s;--img:url(photo-9.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-900px;--o:1440px 960px;--s0:1;--s1:1.08"></div></div>
+<!-- 02~04 객실·시설 (4.3~12.1초): 2.6초씩. 실내는 2.5D, 바깥은 CSS. 자막은 인트로에 없는 사실 -->
+<div class="shot" style="--at:4.3s;--len:2.6s"><img class="depth" src="photo-10.jpg" data-depth="in" style="object-position:50% 50%"></div>
+<div class="shot" style="--at:6.9s;--len:2.6s"><img class="depth" src="photo-11.jpg" data-depth="in" style="object-position:50% 50%"></div>
+<div class="shot" style="--at:9.5s;--len:2.6s"><div class="cam ph" data-label="바깥 1" style="--at:9.5s;--len:2.6s;--img:url(photo-12.jpg);--w:3413px;--h:1920px;--x0:-1166px;--x1:-1436px;--s0:1.04;--s1:1.04"></div></div>
+<!-- 05 한 컷 더 (12.1~14.5초): 주변·시설 -->
+<div class="shot" style="--at:12.1s;--len:2.4s"><div class="cam ph" data-label="바깥 2" style="--at:12.1s;--len:2.4s;--img:url(photo-13.jpg);--w:3413px;--h:1920px;--x0:-1337px;--x1:-1337px;--o:1877px 1100px;--s0:1;--s1:1.12"></div></div>
+<!-- 06 끝 (14.5~20.8초): 전체 모습 — 밤 외관 멀어지기 → 격자 왼쪽 위 칸 -->
+<div class="shot tocell" style="--at:14.5s;--len:6.3s;--gd:1s;--cx:40px;--cy:310px;--cs:.4444"><div class="cam lin ph" data-label="밤 외관" style="--at:14.5s;--len:6.3s;--img:url(photo-14.jpg);--w:3413px;--h:1920px;--x0:-893px;--x1:-893px;--o:1433px 1000px;--s0:1.3;--s1:1">
+  <!-- 사진 속 불빛·별만 반짝 (.cam 안이라 카메라를 따라간다): node tools/motion/lights.mjs photo-14.jpg 3413 1920 893 0 → 나온 줄로 바꾼다. 불빛이 없는 사진이면 지운다 -->
+  <div class="lights"></div></div></div>
+
+<!-- ── 인트로 (0~3.6초): 문장 셋 × 두 박 (104bpm 1.154초). 글자 밖은 검정, 글자 속 사진이 0.385초마다 바뀐다 — 머리 주석 「인트로」·「박자」.
+     사진 .scene과 그 안 .cam의 --at·--len은 같게. 사진 크기 3:2 --w:2880px;--h:1920px (x 0 ~ −1800) · 16:9 --w:3413px;--h:1920px (x 0 ~ −2333).
+     --x1 = --x0 + 60px. 어두운 사진은 filter:brightness를 1.2~1.5로. font-size는 줄마다 (머리 주석 「글자 크기」) -->
+<!-- ㉠ 첫 문장 (0~1.154초) — .first: 0초 프레임부터 글자 전체 -->
+<section class="scene introbox" style="--at:0s;--len:1.154s">
+  <div class="scene" style="--at:0s;--len:.385s"><div class="cam ph" data-label="㉠ 1" style="--at:0s;--len:.385s;--img:url(photo-1.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-840px;filter:brightness(1.1)"></div></div>
+  <div class="scene" style="--at:.385s;--len:.385s"><div class="cam ph" data-label="㉠ 2" style="--at:.385s;--len:.385s;--img:url(photo-2.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-840px;filter:brightness(1.1)"></div></div>
+  <div class="scene" style="--at:.769s;--len:.385s"><div class="cam ph" data-label="㉠ 3" style="--at:.769s;--len:.385s;--img:url(photo-3.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-840px;filter:brightness(1.1)"></div></div>
+  <div class="intro first"><span class="l1" style="font-size:230px">윗줄 말</span><span class="l2" style="font-size:370px">아랫줄</span></div></section>
+<!-- ㉡ 둘째 문장 (1.154~2.308초) -->
+<section class="scene introbox" style="--at:1.154s;--len:1.154s">
+  <div class="scene" style="--at:1.154s;--len:.385s"><div class="cam ph" data-label="㉡ 1" style="--at:1.154s;--len:.385s;--img:url(photo-4.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-840px;filter:brightness(1.1)"></div></div>
+  <div class="scene" style="--at:1.538s;--len:.385s"><div class="cam ph" data-label="㉡ 2" style="--at:1.538s;--len:.385s;--img:url(photo-5.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-840px;filter:brightness(1.1)"></div></div>
+  <div class="scene" style="--at:1.923s;--len:.385s"><div class="cam ph" data-label="㉡ 3" style="--at:1.923s;--len:.385s;--img:url(photo-6.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-840px;filter:brightness(1.1)"></div></div>
+  <div class="intro"><span class="l1" style="font-size:230px">윗줄 말</span><span class="l2" style="font-size:370px">아랫줄</span></div></section>
+<!-- ㉢ 셋째 문장 (2.308~3.6초) — 가장 센 것. .go: --pt .942초(= 3.25초)에 뚫고 들어간다. 셋째 사진(.scene 3.077~3.6초)의 .cam은 맨 위 첫 컷과 같은 값 -->
+<section class="scene introbox" style="--at:2.308s;--len:1.292s">
+  <div class="scene" style="--at:2.308s;--len:.385s"><div class="cam ph" data-label="㉢ 1" style="--at:2.308s;--len:.385s;--img:url(photo-7.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-840px;filter:brightness(1.1)"></div></div>
+  <div class="scene" style="--at:2.692s;--len:.385s"><div class="cam ph" data-label="㉢ 2" style="--at:2.692s;--len:.385s;--img:url(photo-8.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-840px;filter:brightness(1.1)"></div></div>
+  <div class="scene" style="--at:3.077s;--len:.523s"><div class="cam ph" data-label="㉢ 3 = 첫 컷" style="--at:2.4s;--len:1.9s;--img:url(photo-9.jpg);--w:2880px;--h:1920px;--x0:-900px;--x1:-900px;--o:1440px 960px;--s0:1;--s1:1.08;filter:brightness(1.1)"></div></div>
+  <div class="intro go" style="--pt:.942s"><span class="l1" style="font-size:230px">윗줄 말,</span><span class="l2" style="font-size:410px">센 것!</span></div></section>
+
+<!-- 고지: 첫 장면(인트로 + 첫 컷)과 마지막 장면. 인트로보다 뒤에 두어 검은 판 위에 보인다 -->
+<section class="scene" style="--at:0s;--len:4.3s"><p class="disc">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p></section>
+<!-- 끝 모아 보기: 영상에 나온 컷 다섯 장 (고르는 법·자르는 법은 위 「끝 모아 보기」 주석). 사진을 넣으면 ph 클래스를 뺀다 -->
+<section class="scene" style="--at:14.5s;--len:6.3s">
+  <div class="cell ph" data-label="칸 1" style="--x:560px;--y:310px;--d:1.25s;--img:url(photo-9.jpg)"></div>
+  <div class="cell ph" data-label="칸 2" style="--x:40px;--y:600px;--d:1.4s;--img:url(photo-10.jpg)"></div>
+  <div class="cell ph" data-label="칸 3" style="--x:560px;--y:600px;--d:1.55s;--img:url(photo-11.jpg)"></div>
+  <div class="cell ph" data-label="칸 4" style="--x:40px;--y:890px;--d:1.7s;--img:url(photo-12.jpg)"></div>
+  <div class="cell ph" data-label="칸 5" style="--x:560px;--y:890px;--d:1.85s;--img:url(photo-13.jpg)"></div>
+</section>
+<!-- 끝 링크 찾는 길 (17.05~20.8초): 격자 위에 판 → ① 프로필 17.45 · ② 링크 18.1 · ③ No. 18.85 누름 (머리 주석 「끝」). No.○○○을 바꾼다 -->
+<section class="scene" style="--at:17.05s;--len:3.75s"><div class="steps"></div>
+  <div class="stp" style="--y:320px;--d:.05s"><p class="lb"><b>①</b> 프로필(채널 이름) 누르기</p>
+    <div class="row"><div class="av">H</div><p class="pn"><b>프로필</b><i>채널 이름 · 계정 이름</i></p></div></div>
+  <div class="stp" style="--y:560px;--d:.7s"><p class="lb"><b>②</b> 링크 누르기</p>
+    <div class="row"><p class="chip">🔗 link.inpock.co.kr/hikary</p></div></div>
+  <div class="stp" style="--y:750px;--d:1.35s"><p class="lb"><b>③</b> No.○○○ 누르기</p>
+    <div class="lst"><div class="it"><span class="th"></span><span class="bar"></span></div>
+      <div class="it me" style="--tp:1.8s"><span class="th" style="background-image:url(inpock.png)"></span>No.○○○ 지역 · 종류</div>
+      <div class="it"><span class="th"></span><span class="bar" style="--bw:300px"></span></div></div></div>
+  <div class="tap" style="--x:200px;--y:470px;--tp:.4s"><i>👆</i></div>
+  <div class="tap" style="--x:330px;--y:690px;--tp:1.05s"><i>👆</i></div>
+  <div class="tap" style="--x:620px;--y:982px;--tp:1.8s"><i>👆</i></div>
+</section>
+<section class="scene" style="--at:14.5s;--len:6.3s"><p class="disc">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p></section>
+
+<!-- 01 첫 한마디는 인트로 세 문장이 맡는다 — 첫 컷(2.4~4.3초)에는 글자를 얹지 않는다 -->
+
+<!-- 02~05 작은 말 / 큰 낱말 (상품 페이지 사실, 인트로에 없는 것). 가운데 장면의 수(A·B·C)는 맨 아래 script가 폴더 이름으로 정한다 — .say에 수를 적지 않는다.
+     끝 앞 컷만 D(through)로 고정. 이름표·조건(.sub)은 꼭 필요한 컷에만 — 예: 객실 종류·옵션 조건 (가격·시간은 넣지 않는다). 큰 낱말 크기는 --fs (생생 머리 주석) -->
+<section class="scene" style="--at:4.3s;--len:2.6s"><div class="say" style="--d:.15s"><p class="label">✔ 객실</p><p class="line small">작은 말</p><p class="line big"><em>세글자</em></p><p class="sub">작은 조건</p></div></section>
+<section class="scene" style="--at:6.9s;--len:2.6s"><div class="say" style="--d:.15s"><p class="line small">작은 말</p><p class="line big" style="--fs:250px"><em>두자</em></p></div></section>
+<section class="scene" style="--at:9.5s;--len:2.6s"><div class="say" style="--d:.15s"><p class="line small">작은 말</p><p class="line big"><em>큰 낱말</em></p></div></section>
+<section class="scene" style="--at:12.1s;--len:2.4s"><div class="say through" style="--d:.15s"><p class="line small">작은 말</p><p class="line big"><em>큰 낱말</em></p></div></section>
+
+<!-- 06 끝 부탁: 프로필 링크 (유튜브·틱톡도 같은 영상) + 인스타는 아무 댓글에 DM. 이름은 화면·나레이션에 말하지 않는다 -->
+<section class="scene" style="--at:14.5s;--len:6.3s">
+  <p class="ask" style="--y:1180px;font-size:80px"><b style="--t:14.7s">숙소 정보는</b></p>
+  <div class="link pop" style="--d:.9s;--y:1290px"><b>프로필 링크 No.○○○<i>+</i></b></div>
+  <p class="dm fade" style="--d:1.4s;--y:1425px">인스타는 아무 댓글이나 남기면 숙소 정보를 DM으로 보내 드려요</p>
+</section>
+<!-- 타이포 수 정하기 (2026-11-18, 사람 승인: "배경음악처럼 폴더 이름에 따라 저절로 달라지게 … 이렇게 하자"). 지우지 않는다.
+     페이지를 열 때 한 번만 돈다 (시간에 따라 움직이는 JS가 아니다 — 움직임은 CSS가 한다). 씨앗 = <body data-typo> 또는 폴더 이름 (bgm.mjs musicSeed와 같은 해시).
+     ① (예전 형광펜 기울기 자리 — 2026-11-19부터 반듯) ② 수를 적지 않은 .say에 A(slam)·B(fly)·C(rise)를 붙인다 — 같은 수를 잇지 않고, B는 큰 낱말 세 글자 이하·장면 2초 이상만
+     ③ B는 글자를 <span class="c">로 나누고 방향을 정한다 ④ 이름표·수 효과음을 data-sfx에 더한다 (녹화 도구는 이 값을 페이지에서 읽는다)
+     ⑤ 큰 낱말 글꼴을 녹화 전에 받아 둔다 — 나중 장면에만 있는 글자는 다른 글꼴로 찍혔다. -->
+<script>
+(() => {
+  const body = document.body, sec = v => parseFloat(v) || 0, r2 = t => +t.toFixed(2);
+  const seed = body.dataset.typo || decodeURIComponent(location.pathname).split('/').slice(-2)[0];
+  let h = 2166136261;
+  for (const ch of seed) h = Math.imul(h ^ ch.codePointAt(0), 16777619);
+  const rnd = () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
+  rnd(); // 예전 형광펜 기울기를 뽑던 자리. 지우면 뒤의 수 순서·날아오는 방향이 폴더마다 바뀌니 그대로 한 번 뽑고 버린다 (2026-11-19)
+  const order = ['slam', 'fly', 'rise'];
+  for (let i = 2; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  const cues = [];
+  let prev = '', k = 0;
+  for (const say of document.querySelectorAll('.say')) {
+    const cs = getComputedStyle(say), at = sec(cs.getPropertyValue('--at')), d = sec(cs.getPropertyValue('--d')), len = sec(cs.getPropertyValue('--len'));
+    const em = say.querySelector('.big em'), letters = em ? em.textContent.replace(/\s/g, '').length : 0;
+    let move = ['slam', 'fly', 'rise', 'through'].find(m => say.classList.contains(m));
+    if (!move) {
+      move = [...order.slice(k % 3), ...order.slice(0, k % 3)].find(m => m !== prev && (m !== 'fly' || (letters <= 3 && len >= 2)));
+      k++;
+      say.classList.add(move);
+    }
+    if (move === 'fly' && em) {
+      if (!em.querySelector('.c')) {
+        const text = em.textContent; em.textContent = '';
+        for (const c of text) em.append(c.trim() ? Object.assign(document.createElement('span'), { className: 'c', textContent: c }) : c);
+      }
+      const base = rnd() * 360;
+      em.querySelectorAll('.c').forEach((c, i) => {
+        const a = (base + i * 120 + (rnd() - .5) * 50) * Math.PI / 180, r = 650 + rnd() * 150;
+        c.style.cssText += `--i:${i};--fx:${Math.round(Math.cos(a) * r)}px;--fy:${Math.round(Math.sin(a) * r)}px;--fr:${Math.round((rnd() < .5 ? -1 : 1) * (100 + rnd() * 120))}deg`;
+      });
+    }
+    if (say.querySelector('.label') && move !== 'slam') cues.push(`${r2(at + d)} pop .3`); // A는 이름표가 쿵 뒤에 나와 쿵이 맡는다
+    if (move === 'slam') cues.push(`${r2(at + d + .25)} thud .65`);
+    if (move === 'rise') cues.push(`${r2(at + d + .18)} swoosh .3`);
+    if (move === 'through') cues.push(`${r2(at + d + .03)} pop .4`);
+    prev = move;
+  }
+  body.dataset.sfx = [body.dataset.sfx, ...cues].filter(Boolean).join(', ');
+  document.fonts.load("220px 'Black Han Sans'", [...document.querySelectorAll('.big')].map(e => e.textContent).join(''));
+})();
+</script>
+</body></html>
