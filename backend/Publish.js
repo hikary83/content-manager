@@ -364,7 +364,7 @@ function syncMetrics_(entries, now) {
     if (read.failed.every(function(item) { return item.error.graphql; })) publishProps_().setProperty('METRICS_DAY', day);
     return;
   }
-  publishProps_().setProperty('METRICS_ERROR', ''); // empty = no error (status reads it as null)
+  publishProps_().deleteProperty('METRICS_ERROR'); // no error = no property (status reads it as null). v2.26.0: not '' — the editor's 스크립트 속성 refuses to save while a row is empty
   publishProps_().setProperty('METRICS_DAY', day);
 }
 // v2.24.0: the last failed 「지표」 read — { at, message, missed, total } in 「status」 (publishing.metricsError) until a read works.

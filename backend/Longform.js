@@ -177,10 +177,19 @@ function pickDocs_(files) {
 }
 // 필요이미지목록 (the ChatGPT guide's shape): 「### 02 `02_inventory_gap.png` · 1차」 lines are the cuts and their originals, and every
 // `02-말랑이A.png` in the tables is a layer. Nothing in that shape → no plan (the page shows plain counts).
+// A cut made in editing has no original of its own (기획팀 2026-12-02 — EP03 09 · 23 · 38 · 40 · 52): its part of the list says it
+// reuses other cuts (재사용 · 합성해 사용 · 합성 원본 · 프리컴프), lists no layer of its own and is not 「원본 한 장」. Cuts that reuse a
+// background but draw their own characters (17 · 44 · 45 · 47 in EP03) list their own layers, so they still need an original.
+var REUSED_CUT = /재사용|합성해 사용|합성 원본|프리컴프/, OWN_ORIGINAL = /원본 한 장/;
 function imagePlan_(text) {
-  var cuts = [], layers = [], seen = {}, match;
-  var cutLine = /^###\s+(\d{1,3}[a-z]?)\s+`([^`]+\.png)`/gim;
-  while ((match = cutLine.exec(text))) cuts.push({ no: match[1], original: match[2] });
+  var cuts = [], layers = [], seen = {}, match, heads = [];
+  var cutLine = /^###\s+(\d{1,3}[a-z]?)\s+`([^`]+\.png)`.*$/gim;
+  while ((match = cutLine.exec(text))) heads.push({ no: match[1], original: match[2], at: match.index, from: match.index + match[0].length });
+  heads.forEach(function(head, i) {
+    var body = text.slice(head.from, i + 1 < heads.length ? heads[i + 1].at : text.length).split(/^##\s/m)[0]; // up to the next cut or section
+    var own = body.indexOf('`' + head.no + '-') >= 0;
+    cuts.push({ no: head.no, original: head.original, reused: REUSED_CUT.test(body) && !OWN_ORIGINAL.test(body) && !own });
+  });
   var layer = /`(\d{2,3}[a-z]?-[^`\/]+\.png)`/gi;
   while ((match = layer.exec(text))) if (!seen[match[1]]) { seen[match[1]] = true; layers.push(match[1]); }
   return cuts.length || layers.length ? { cuts: cuts, layers: layers } : null;
@@ -209,7 +218,7 @@ function longformMaterials_(found) {
     return pick(direct) || pick(mediaFiles);
   })();
   var plan = listFile ? imagePlan_(driveText_(listFile)) : null;
-  var images = { list: listFile ? listFile.getName() : '', originals: [originals.length, 0], layers: [layers.length, 0], cuts: [], outside: [],
+  var images = { list: listFile ? listFile.getName() : '', originals: [originals.length, 0], layers: [layers.length, 0], edits: 0, cuts: [], outside: [],
     originalsUrl: originalsFolder ? originalsFolder.getUrl() : '', layersUrl: layerFolder ? layerFolder.getUrl() : '' };
   if (plan) {
     var haveOriginal = {}; originals.forEach(function(name) { haveOriginal[name] = true; });
@@ -218,10 +227,13 @@ function longformMaterials_(found) {
     var byCut = {}; plan.layers.forEach(function(name) { var cut = /^(\d{2,3}[a-z]?)-/.exec(name)[1]; var c = byCut[cut] = byCut[cut] || [0, 0]; c[1]++; if (haveLayer[name]) c[0]++; });
     var cutNos = plan.cuts.map(function(cut) { return cut.no; }); Object.keys(byCut).forEach(function(no) { if (cutNos.indexOf(no) < 0) cutNos.push(no); });
     images.cuts = cutNos.map(function(no) {
-      var cut = plan.cuts.filter(function(item) { return item.no === no; })[0];
-      return { no: no, original: cut ? !!haveOriginal[cut.original] : null, layers: byCut[no] || [0, 0], folderUrl: folderOf[no] || '' };
+      var cut = plan.cuts.filter(function(item) { return item.no === no; })[0]; var have = cut ? !!haveOriginal[cut.original] : null;
+      return { no: no, original: have, edit: !!(cut && cut.reused && !have), layers: byCut[no] || [0, 0], folderUrl: folderOf[no] || '' };
     });
-    images.originals = [plan.cuts.filter(function(cut) { return haveOriginal[cut.original]; }).length, plan.cuts.length];
+    // 원본 n/m: m leaves out the cuts made in editing — unless their original came anyway (then it is just 있음).
+    var edits = plan.cuts.filter(function(cut) { return cut.reused && !haveOriginal[cut.original]; }).length;
+    images.originals = [plan.cuts.filter(function(cut) { return haveOriginal[cut.original]; }).length, plan.cuts.length - edits];
+    images.edits = edits;
     images.layers = [plan.layers.filter(function(name) { return haveLayer[name]; }).length, plan.layers.length];
     images.outside = layers.filter(function(name) { return plan.layers.indexOf(name) < 0; }).sort();
   }
@@ -241,6 +253,67 @@ function longformDrive_(found, refresh) {
 }
 function driveTrouble_(error) { return error && error.userSafe ? error.message : '드라이브를 읽지 못했어요. 배포 뒤 Apps Script 편집기에서 checkLongformDrive를 한 번 실행해 드라이브 읽기를 허용해 주세요.'; }
 
+// ── 유튜브 공개 숫자 (v2.26.0, 사람 승인 "공개 숫자부터" 2026-12-02): views · likes · comments of each EP's 본편 · 쇼츠 link and the
+// 말랑이 스토리 channel's subscribers (YPP needs 1,000). YouTube Data API v3 (videos.list · channels.list, part statistics — 1 unit a
+// call, 50 videos a call; the day has 10,000) with an API key in the script property YOUTUBE_API_KEY (the owner's own Google Cloud
+// project): public numbers need no sign-in. First tried as the advanced service with youtube.readonly, but the consent failed
+// (「이 계정으로 사용할 수 없는 서비스」, also in a private window, 2026-12-02) and a scope nobody can grant stops the 10-minute trigger
+// too — a key asks for no consent at all. Kept in the script property LONGFORM_YOUTUBE and read again when it is 6 hours old, when a
+// link has no numbers yet, or on ↻ (at most once a minute). A video that is not public — private, scheduled, or not found with a key —
+// is { public: false }: 「공개 전」 on the web.
+// Not here (later, 기획팀): watch time · average view · impressions CTR (YouTube Analytics, owner-only data of the brand account).
+var MALANG_CHANNEL = 'UCF0h5zdcpsJAx7m4wITKscA';
+var YOUTUBE_PROP = 'LONGFORM_YOUTUBE', YOUTUBE_FRESH_MS = 6 * 3600000, YOUTUBE_API = 'https://www.googleapis.com/youtube/v3/';
+// The key goes in a header, not the address, so it never shows in a logged URL or an error message.
+function youtubeGet_(key, path, params) {
+  var query = Object.keys(params).map(function(name) { return name + '=' + encodeURIComponent(params[name]); }).join('&');
+  var response = UrlFetchApp.fetch(YOUTUBE_API + path + '?' + query, { headers: { 'X-goog-api-key': key }, muteHttpExceptions: true });
+  var body = {}; try { body = JSON.parse(response.getContentText() || '{}'); } catch (_) {}
+  if (response.getResponseCode() !== 200) throw new Error((body.error && body.error.message) || 'HTTP ' + response.getResponseCode());
+  return body;
+}
+function youtubeId_(url) { var match = /(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed)\/)([\w-]{11})(?![\w-])/.exec(url || ''); return match ? match[1] : ''; }
+function youtubeSaved_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(YOUTUBE_PROP) || '{}') || {}; } catch (_) { return {}; } }
+function youtubeCount_(value) { return value === undefined || value === null || value === '' ? null : Number(value); } // hidden likes come without a number
+function longformYoutube_(rows, refresh) {
+  var saved = youtubeSaved_(); var now = Date.now(); var ids = [];
+  rows.forEach(function(row) { [row.videoLink, row.shortsLink].forEach(function(url) { var id = youtubeId_(url); if (id && ids.indexOf(id) < 0) ids.push(id); }); });
+  var known = saved.videos || {};
+  var due = !saved.atMs || now - saved.atMs > YOUTUBE_FRESH_MS || ids.some(function(id) { return !known[id]; }) || (refresh && now - saved.atMs > 60000);
+  if (!due || (!refresh && saved.errorMs && now - saved.errorMs < 600000)) return saved; // after a failure, wait 10 minutes unless ↻
+  var props = PropertiesService.getScriptProperties(); var key = props.getProperty('YOUTUBE_API_KEY');
+  if (!key) { saved.error = '유튜브 숫자를 읽으려면 스크립트 속성 YOUTUBE_API_KEY에 유튜브 API 키를 넣어 주세요 (SETUP v3.13.0).'; return saved; } // no wait: read as soon as it is in
+  try {
+    var videos = {};
+    for (var i = 0; i < ids.length; i += 50) {
+      (youtubeGet_(key, 'videos', { part: 'statistics,status', id: ids.slice(i, i + 50).join(','), maxResults: 50 }).items || []).forEach(function(item) {
+        var stats = item.statistics || {}, status = item.status || {};
+        videos[item.id] = status.privacyStatus && status.privacyStatus !== 'public' ? { public: false, status: status.privacyStatus }
+          : { public: true, views: youtubeCount_(stats.viewCount), likes: youtubeCount_(stats.likeCount), comments: youtubeCount_(stats.commentCount) };
+      });
+    }
+    ids.forEach(function(id) { if (!videos[id]) videos[id] = { public: false, status: '' }; });
+    var channel = (youtubeGet_(key, 'channels', { part: 'statistics', id: MALANG_CHANNEL }).items || [])[0]; var cs = channel && channel.statistics || {};
+    var fresh = { at: driveTime_(new Date(now)), atMs: now, videos: videos, error: '',
+      channel: channel ? { subscribers: cs.hiddenSubscriberCount ? null : youtubeCount_(cs.subscriberCount), views: youtubeCount_(cs.viewCount), videos: youtubeCount_(cs.videoCount) } : null };
+    props.setProperty(YOUTUBE_PROP, JSON.stringify(fresh));
+    return fresh;
+  } catch (error) {
+    var why = String(error && error.message || error).slice(0, 160);
+    console.info('youtube: ' + why);
+    saved.error = '유튜브 숫자를 읽지 못했어요 — ' + why + (saved.at ? ' (' + saved.at + ' 숫자를 보여 줘요)' : '') + '. 키가 맞는지 · YouTube Data API v3가 켜져 있는지 봐 주세요.';
+    saved.errorMs = now; props.setProperty(YOUTUBE_PROP, JSON.stringify(saved));
+    return saved;
+  }
+}
+// One EP's numbers: { video, shorts } — each null (no link) or what longformYoutube_ kept for that id.
+function episodeYoutube_(sheet, youtube) {
+  if (!sheet) return null;
+  var pick = function(url) { var id = youtubeId_(url); return id ? (youtube.videos && youtube.videos[id]) || null : null; };
+  return { video: pick(sheet.videoLink), shorts: pick(sheet.shortsLink) };
+}
+function youtubeHead_(youtube) { return { channel: youtube.channel || null, youtubeAt: youtube.at || '', youtubeError: youtube.error || '' }; }
+
 // longforms → every episode (EP big first): the ledger row (sheet, or null) + the Drive summary (drive, or null).
 // The 소통 line is read fresh each time (one file listing per episode); documents and image counts come from the 10-minute cache.
 function readLongforms_(input) {
@@ -255,19 +328,26 @@ function readLongforms_(input) {
     });
   } catch (error) { driveError = driveTrouble_(error); }
   var episodes = Object.keys(byEp).map(function(ep) { return byEp[ep]; }).sort(function(a, b) { return b.ep - a.ep; });
-  return { episodes: episodes, stages: LONGFORM_STAGES, driveError: driveError, checkedAt: driveTime_(new Date()) };
+  var youtube = longformYoutube_(sheet, !!(input && input.refresh));
+  episodes.forEach(function(item) { item.youtube = episodeYoutube_(item.sheet, youtube); });
+  var out = { episodes: episodes, stages: LONGFORM_STAGES, driveError: driveError, checkedAt: driveTime_(new Date()) };
+  var head = youtubeHead_(youtube); Object.keys(head).forEach(function(key) { out[key] = head[key]; });
+  return out;
 }
 // longform { ep, refresh? } → one episode's page: the ledger row and the whole Drive side (documents, images by cut, other files).
 function readLongform_(input) {
   var ep = longformEp_(input && input.ep);
-  var sheet = readLongformSheet_().filter(function(item) { return item.ep === ep; })[0] || null;
+  var rows = readLongformSheet_(); var sheet = rows.filter(function(item) { return item.ep === ep; })[0] || null;
   var drive = null, driveError = '';
   try {
     var found = longformFolders_().filter(function(item) { return item.ep === ep; })[0];
     if (found) drive = longformDrive_(found, !!input.refresh);
   } catch (error) { driveError = driveTrouble_(error); }
   if (!sheet && !drive && !driveError) throw userError_('EP' + ep + '은(는) 운영대장 「롱폼」 탭에도 드라이브에도 없어요.');
-  return { ep: ep, sheet: sheet, drive: drive, driveError: driveError, stages: LONGFORM_STAGES };
+  var youtube = longformYoutube_(rows, !!input.refresh); // every row, so the kept numbers stay whole
+  var out = { ep: ep, sheet: sheet, drive: drive, driveError: driveError, stages: LONGFORM_STAGES, youtube: episodeYoutube_(sheet, youtube) };
+  var head = youtubeHead_(youtube); Object.keys(head).forEach(function(key) { out[key] = head[key]; });
+  return out;
 }
 // longformDoc { ep, file } → the text of one md file right in the episode folder (대본 · 스토리보드 · 필요이미지목록 「보기」).
 function readLongformDoc_(input) {
@@ -283,4 +363,12 @@ function readLongformDoc_(input) {
 function checkLongformDrive() {
   var root = longformRoot_();
   console.info('말랑이스토리: ' + root.getName() + ' · ' + longformFolders_().map(function(item) { return item.name; }).join(', '));
+}
+// v2.26.0: run once after putting the key in YOUTUBE_API_KEY (no consent window) — logs the channel's numbers and how many videos it read.
+function checkLongformYoutube() {
+  PropertiesService.getScriptProperties().deleteProperty(YOUTUBE_PROP); // read now, not from what was kept
+  var youtube = longformYoutube_(readLongformSheet_(), true);
+  if (youtube.error) throw new Error(youtube.error);
+  var ch = youtube.channel;
+  console.info('말랑이 스토리: ' + (ch ? '구독 ' + ch.subscribers + ' · 조회 ' + ch.views + ' · 영상 ' + ch.videos : '채널을 못 찾았어요') + ' · 영상 ' + Object.keys(youtube.videos || {}).length + '개를 읽었어요');
 }

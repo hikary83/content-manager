@@ -165,7 +165,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.12\.0"><\/script><script src="js\/app\.js\?v=3\.12\.0">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.13\.0"><\/script><script src="js\/app\.js\?v=3\.13\.0">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -206,6 +206,30 @@ test('v3.12.0 2단계 정보 고치기: 손댄 칸만 보내고, 그사이 다�
   const css = fs.readFileSync(new URL('../docs/css/app.css', import.meta.url), 'utf8');
   assert.ok(css.includes('.ep-edit input,.ep-edit textarea{font-size:16px}'), '휴대폰에서 칸을 눌러도 화면이 커지지 않게 (iOS는 16px 밑이면 확대)');
   assert.match(css, /\.ef-acts\{position:sticky;bottom:62px/, '휴대폰에서 저장 · 취소가 아래 탭 위에 붙어 있어요');
+});
+test('v3.12.1 롱폼 목록: 드라이브를 맨 먼저 읽기 시작하고, 읽는 동안은 「읽는 중」 · 실패면 이유 — 「아직 편이 없어요」는 읽은 뒤에만 · 편집 컷은 점선 칸', () => {
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8');
+  const start = /async function start\(\) \{[\s\S]*?\n  \}/.exec(app)[0];
+  assert.ok(start.indexOf('loadLongforms()') > 0 && start.indexOf('loadLongforms()') < start.indexOf('await load()'), '다른 목록을 다 받은 뒤가 아니라 같이 (기획팀: 10초 넘게 빈 목록)');
+  const empty = /if \(!shown\.length\) \$\('longforms'\)\.append\(([\s\S]*?)\);\n/.exec(app)[1];
+  assert.ok(empty.indexOf('longLoadError') < empty.indexOf('waitingBox') && empty.indexOf('waitingBox') < empty.indexOf('아직 편이 없어요'), '실패 → 읽는 중 → 정말 없음 순서');
+  assert.match(app, /longLoaded = true; longLoadError = ''/);
+  const css = fs.readFileSync(new URL('../docs/css/app.css', import.meta.url), 'utf8');
+  assert.match(css, /\.cut\.edit\{[^}]*dashed/); assert.match(app, /cut\.edit \? '편집'/);
+  // HIKARY님: "가운데 정렬 수정해주고" — 소통 under its centred head on a wide screen; the phone card stays as it was
+  assert.match(css, /@media\(min-width:641px\)\{[^@]*\.tr\.lf>\.lf-talk \.talk\{justify-content:center/);
+  assert.match(css, /\.talk \.tk b\{[^}]*white-space:nowrap/, '점과 「조이 차례」는 한 덩어리');
+});
+test('v3.13.0 유튜브 공개 숫자: 목록 위 구독 ○○ / 1,000 · 공개일 칸에 본편 조회(크게) · 쇼츠(작게) · 정보 탭 링크 아래 조회 · 좋아요 · 댓글 — 공개 전은 「공개 전」', () => {
+  const html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="longChannel"'));
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8');
+  assert.match(app, /const YPP_SUBSCRIBERS = 1000;/); assert.match(app, /UCF0h5zdcpsJAx7m4wITKscA/);
+  const ytLine = /function ytLine\(video\) \{[\s\S]*?\n  \}/.exec(app)[0];
+  assert.ok(ytLine.includes("'공개 전'") && ytLine.includes("['views', '조회'], ['likes', '좋아요'], ['comments', '댓글']"), '쇼츠 「올린 곳」과 같은 말 · 순서');
+  assert.match(app, /if \('videoLink' in changes \|\| 'shortsLink' in changes\) void loadLongforms\(\)/, '정보 탭에서 링크를 고치면 그 숫자를 바로 읽어요');
+  const css = fs.readFileSync(new URL('../docs/css/app.css', import.meta.url), 'utf8');
+  for (const rule of ['.long-ch{', '.yt-when{', '.yt-m{']) assert.ok(css.includes(rule), rule);
 });
 test('v3.12.0 등록 도구 longform: 칸=값을 한국어 칸 이름으로 받고(대본컨펌 → 대본 컨펌), 썸네일은 hikary/longform/EP03에 올려 저장한다', async () => {
   const { longformChanges, longformThumb } = await import('../tools/register.mjs');

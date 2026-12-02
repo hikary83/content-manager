@@ -27,7 +27,7 @@ function runtime({ legacy = false } = {}) {
   const validation = { requireValueInList() { return this; }, setAllowInvalid() { return this; }, build() { return {}; } };
   const context = vm.createContext({
     console: { info() {} },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: key => props.get(key) || null, setProperty: (key,value) => props.set(key,value) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: key => props.get(key) || null, setProperty: (key,value) => props.set(key,value), deleteProperty: key => props.delete(key) }) },
     Utilities: { getUuid: randomUUID, DigestAlgorithm: { SHA_256:'sha256', SHA_1:'sha1' }, Charset:{ UTF_8:'utf8' }, computeDigest: (algorithm,value) => [...createHash(algorithm).update(value).digest()], formatDate: (date, zone, format) => format.includes("'T'") ? '261108T012345Z' : format === 'yyyy-MM-dd HH:mm' ? new Date(date).toLocaleString('sv-SE', { timeZone: zone }).slice(0, 16) : format === 'yyyyMMdd' ? new Date(date).toLocaleDateString('sv-SE', { timeZone: zone }).replaceAll('-', '') : '2026-10-28', computeHmacSha256Signature: (value, key) => [...createHmac('sha256', key).update(value).digest()].map(byte => byte > 127 ? byte - 256 : byte), base64Encode: value => Buffer.from(value).toString('base64'), base64Decode: value => [...Buffer.from(value,'base64')] },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     SpreadsheetApp: { openById: () => book, newDataValidation: () => validation, flush() {} },
@@ -565,6 +565,7 @@ test('v2.24.0 지표는 20곳씩 나눠 묻고, 한 덩어리가 거절돼도 �
   assert.match(status().metricsError.message, /연결하지 못했어요/); assert.equal(env.props.get('METRICS_DAY'), undefined);
   refuse = () => false; env.context.syncPublishing();
   assert.equal(viewsOf(0), 1000); assert.equal(status().metricsError, null);
+  assert.equal(env.props.has('METRICS_ERROR'), false, 'v2.26.0: 오류가 없으면 속성을 지워요 — 빈 줄은 편집기 스크립트 속성 저장을 막아요');
 });
 test('v2.13.0 인포크 등록일·키티챗 연결일은 날짜만 받고, 등록 도구가 칸 없이 저장해도 지킨다', () => {
   const env = runtime(); const input = sample();
@@ -677,7 +678,7 @@ test('v2.16.0 스터디: 웹에서 붙인 링크는 S번호를 받고, 같은 �
 });
 
 test('v2.16.0 처음 슬랙을 읽을 때는 채널 전체를, 그 뒤로는 새 메시지만 — 링크마다 한 줄, 봇·입장·링크 없는 말은 건너뛴다', () => {
-  const { call, sent, fake } = studyEnv(); fake.history = SLACK_MESSAGES;
+  const { env, call, sent, fake } = studyEnv(); fake.history = SLACK_MESSAGES;
   const first = call('studySync').data; assert.deepEqual(first, { added: 3, slack: true });
   const histories = sent.filter(s => s.url.pathname === '/api/conversations.history');
   assert.equal(histories[0].url.searchParams.get('oldest'), null, '처음에는 oldest 없이 처음부터');
@@ -686,7 +687,7 @@ test('v2.16.0 처음 슬랙을 읽을 때는 채널 전체를, 그 뒤로는 새
   assert.deepEqual(list.map(s => [s.no, s.platform, s.from, s.slackTs]), [['1', '인스타', '슬랙', '1794400000.000100'], ['2', '틱톡', '슬랙', '1794400100.000200'], ['3', '기타', '슬랙', '1794400100.000200#2']]);
   assert.deepEqual(list.map(s => s.memo), ['첫 장면에서 멈춤', '두 개 & 같이', '두 개 & 같이']);
   assert.match(list[0].savedAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
-  assert.equal(call('studies').data.syncError, '');
+  assert.equal(call('studies').data.syncError, ''); assert.equal(env.props.has('STUDY_SLACK_ERROR'), false, 'v2.26.0: 빈 값 대신 지워요');
   fake.history = [...SLACK_MESSAGES, { ts: '1794400500.000600', user: 'U1', text: '<https://instagram.com/reel/AAA> 다시 공유' }, { ts: '1794400600.000700', user: 'U1', text: '<https://youtube.com/shorts/NEW>' }];
   sent.length = 0;
   assert.deepEqual(call('studySync').data, { added: 1, slack: true }, '같은 릴스를 다시 공유해도 한 줄, 새 쇼츠만 더한다');
@@ -1004,6 +1005,22 @@ test('v2.25.0 편 페이지: 문서는 종류마다 가장 높은 판(옛 판은
   assert.deepEqual(call('longform', { ep: 2 }).data.drive.docs.map(d => d.kind), ['대본', '이미지 스토리보드']);
   assert.equal(call('longform', { ep: 7 }).ok, false);
 });
+test('v2.25.1 원본을 따로 안 그리는 컷(재사용 · 합성해 사용 · 프리컴프, 자기 레이어 없음)은 원본 수에서 빼고 「편집」 — 원본 한 장 · 자기 레이어가 있는 재사용 컷 · 원본이 온 컷은 그대로', () => {
+  const { call, drive, ep3 } = longformEnv();
+  ep3.files.find(f => f.name.endsWith('_필요이미지목록_v2.md')).text = [ // the shapes of the real EP03 list (기획팀 2026-12-02)
+    '### 01 `01_covered_diary.png` · 1차\n| 맨 아래 | `01-배경.png` | |',
+    '### 09 `09_three_empty_places.png` · 2차\n\n06 배경과 유리반사를 재사용.\n\n06컷 배경·유리반사 재사용. 09 원본은 06 프리컴프에서 출력.',
+    '### 17 `17_framing_shop.png` · 1차\n\n39~40컷으로 작업대 재사용.\n\n| 캐릭터 | `17-말랑이A.png` | |',
+    '### 22 `22_value_across_the_sea.png` · 3차\n\n**원본 한 장.** 편집에서 카메라 이동 또는 빛으로 움직임을 준다.',
+    '### 35 `35_the_same_unveiling.png` · 2차\n\n01 전체 합성을 같은 크기로 재사용.',
+    '### 40 `40_empty_workshop.png` · 2차\n\n17의 배경을 어둡게 합성해 사용.\n\n## 41–46 아궁이 앞의 마지막 편지\n\n재사용 (다음 묶음 글은 40에 들지 않아요)'
+  ].join('\n\n');
+  ep3.folders[1].folders[0].files.push(drive.folder({ name: 'x', files: [{ name: '35_the_same_unveiling.png' }] }).files[0]);
+  const img = call('longform', { ep: 3 }).data.drive.images;
+  assert.deepEqual(img.cuts.map(c => [c.no, c.original, c.edit]), [['01', true, false], ['09', false, true], ['17', false, false], ['22', false, false], ['35', true, false], ['40', false, true]]);
+  assert.deepEqual([...img.originals], [2, 4], '원본 2/4 — 편집 2컷(09 · 40)은 분모에서 빼요'); assert.equal(img.edits, 2);
+  assert.deepEqual([...call('longforms', { refresh: true }).data.episodes[0].drive.images.originals], [2, 4], '목록 줄도 같은 수');
+});
 test('v2.25.0 레이어 컷 폴더는 20개씩 묶어 한 번에 찾고, 10분 캐시로 다시 열 때는 드라이브를 덜 불러요', () => {
   const { drive, call, layers } = longformEnv();
   for (let i = 10; i < 33; i++) layers.folders.push(drive.folder({ name: `${i}컷` }));
@@ -1045,6 +1062,64 @@ test('v2.25.0 longformSave: 처음 저장할 때 「롱폼」 탭을 만들고, 
   const token = call('login', { id: 'hikary', password: 'pass-word-123' }, null).data.token;
   assert.equal(call('longformSave', { ep: 3, stage: '대본 컨펌' }, token).data.episode.stage, '대본 컨펌', '로그인한 웹도 저장할 수 있어요 (2단계 ①②)');
   assert.equal(call('longformSave', { ep: 3, stage: '녹화' }, null).auth, true);
+});
+// v2.26.0 유튜브 공개 숫자: a fake YouTube Data API behind UrlFetchApp with made-up numbers (real numbers never go in the repo).
+const YT_KEY = 'test-youtube-key-0123';
+function fakeYoutube(env, videos, channel = { subscriberCount: '345', viewCount: '15000', videoCount: '4', hiddenSubscriberCount: false }) {
+  const calls = []; let fail = null;
+  env.context.UrlFetchApp = { fetch(url, options) {
+    const at = new URL(url); const id = at.searchParams.get('id'); const path = at.pathname.split('/').pop();
+    calls.push([path, at.searchParams.get('part'), id]);
+    assert.equal(options.headers['X-goog-api-key'], YT_KEY, '키는 머리글로'); assert.ok(!url.includes(YT_KEY), '주소에는 키가 없어요');
+    const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
+    if (fail) return reply(403, { error: { message: fail } });
+    if (path === 'videos') return reply(200, { items: id.split(',').filter(one => videos[one]).map(one => ({ id: one, ...videos[one] })) });
+    return reply(200, { items: [{ id, statistics: channel }] });
+  } };
+  return { calls, failWith: message => { fail = message; } };
+}
+test('v2.26.0 유튜브 공개 숫자: API 키로 본편 · 쇼츠 링크를 한 번에 묶어 읽고, 공개 전 · 못 찾은 영상은 「공개 전」, 구독자 수는 채널에서', () => {
+  const { env, call } = longformEnv(); env.props.set('YOUTUBE_API_KEY', YT_KEY);
+  const yt = fakeYoutube(env, {
+    MOCKep01aaa: { statistics: { viewCount: '4321', likeCount: '87', commentCount: '12' }, status: { privacyStatus: 'public' } },
+    MOCKep01sss: { statistics: { viewCount: '9876', commentCount: '5' }, status: { privacyStatus: 'public' } }, // likes hidden
+    MOCKep02vvv: { statistics: {}, status: { privacyStatus: 'private' } } });
+  call('longformSave', { ep: 1, videoLink: 'https://www.youtube.com/watch?v=MOCKep01aaa&t=3s', shortsLink: 'https://youtube.com/shorts/MOCKep01sss?feature=share' });
+  call('longformSave', { ep: 2, videoLink: 'https://youtu.be/MOCKep02vvv', shortsLink: 'https://youtu.be/MOCKgone000' });
+  const list = call('longforms', {}).data;
+  assert.deepEqual(yt.calls, [['videos', 'statistics,status', 'MOCKep01aaa,MOCKep01sss,MOCKep02vvv,MOCKgone000'], ['channels', 'statistics', 'UCF0h5zdcpsJAx7m4wITKscA']], '영상 넷을 한 번에 · 채널 한 번');
+  const byEp = Object.fromEntries(list.episodes.map(item => [item.ep, item.youtube]));
+  assert.deepEqual(byEp[1], { video: { public: true, views: 4321, likes: 87, comments: 12 }, shorts: { public: true, views: 9876, likes: null, comments: 5 } }, '좋아요를 숨긴 영상은 null');
+  assert.deepEqual(byEp[2], { video: { public: false, status: 'private' }, shorts: { public: false, status: '' } }, '예약(비공개) · 못 찾은 영상은 공개 전');
+  assert.equal(byEp[3], null, '시트 줄이 없는 편은 숫자도 없어요');
+  assert.deepEqual(list.channel, { subscribers: 345, views: 15000, videos: 4 }); assert.match(list.youtubeAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/); assert.equal(list.youtubeError, '');
+  assert.deepEqual(call('longform', { ep: 1 }).data.youtube.video.views, 4321, '편 페이지도 같은 숫자');
+  call('longforms', {}); call('longforms', { refresh: true }); assert.equal(yt.calls.length, 2, '6시간 안 · ↻도 1분 안이면 다시 안 읽어요');
+  call('longformSave', { ep: 3, videoLink: 'https://youtu.be/MOCKep03vvv' }); call('longforms', {});
+  assert.equal(yt.calls.length, 4, '숫자가 없는 새 링크가 생기면 바로 읽어요');
+  const saved = JSON.parse(env.props.get('LONGFORM_YOUTUBE')); saved.atMs -= 7 * 3600000; env.props.set('LONGFORM_YOUTUBE', JSON.stringify(saved));
+  call('longforms', {}); assert.equal(yt.calls.length, 6, '6시간이 지나면 다시 읽어요');
+  assert.ok(!env.props.get('LONGFORM_YOUTUBE').includes(YT_KEY), '저장한 숫자에 키가 섞이지 않아요');
+});
+test('v2.26.0 키가 없거나 유튜브가 거절해도 롱폼 목록은 나오고, 전 숫자를 지키며 이유를 알려요 — 거절 뒤 10분은 다시 안 불러요 (↻는 불러요)', () => {
+  const { env, call } = longformEnv();
+  call('longformSave', { ep: 1, videoLink: 'https://youtu.be/MOCKep01aaa' });
+  const none = call('longforms', {}).data; // no key yet: nothing is called, the list still comes
+  assert.equal(none.episodes.length, 3); assert.match(none.youtubeError, /YOUTUBE_API_KEY/); assert.equal(none.episodes.find(e => e.ep === 1).youtube.video, null); assert.equal(env.fetches(), 0);
+  const yt = fakeYoutube(env, { MOCKep01aaa: { statistics: { viewCount: '10', likeCount: '1', commentCount: '0' }, status: { privacyStatus: 'public' } } });
+  env.props.set('YOUTUBE_API_KEY', YT_KEY);
+  assert.equal(call('longforms', {}).data.episodes.find(e => e.ep === 1).youtube.video.views, 10, '키를 넣으면 바로 읽어요 (기다리지 않아요)');
+  const saved = JSON.parse(env.props.get('LONGFORM_YOUTUBE')); saved.atMs -= 7 * 3600000; env.props.set('LONGFORM_YOUTUBE', JSON.stringify(saved));
+  yt.failWith('The request cannot be completed because you have exceeded your quota.');
+  const old = call('longforms', {}).data;
+  assert.equal(old.episodes.find(e => e.ep === 1).youtube.video.views, 10, '못 읽으면 전 숫자를 보여 줘요'); assert.match(old.youtubeError, /exceeded your quota.*숫자를 보여 줘요/);
+  const calls = yt.calls.length; call('longforms', {}); assert.equal(yt.calls.length, calls, '거절 뒤 10분은 기다려요');
+  call('longforms', { refresh: true }); assert.equal(yt.calls.length, calls + 1, '↻는 바로 다시 불러요');
+});
+test('v2.26.0 유튜브 주소에서 영상 ID: watch?v= · youtu.be · shorts · 뒤에 붙은 값은 빼고, 모양이 다르면 빈칸', () => {
+  const c = longformEnv().env.context;
+  for (const [url, id] of [['https://www.youtube.com/watch?v=abcdefghijk&t=3s', 'abcdefghijk'], ['https://youtu.be/abcdefghijk?si=x', 'abcdefghijk'], ['https://youtube.com/shorts/abcdefghijk', 'abcdefghijk'],
+    ['https://m.youtube.com/watch?feature=share&v=abcdefghijk', 'abcdefghijk'], ['https://youtu.be/short', ''], ['https://www.youtube.com/watch?v=abcdefghijkl', ''], ['', '']]) assert.equal(c.youtubeId_(url), id, url);
 });
 test('v2.25.0 2단계 웹 저장: 공개일은 날짜만 넣거나 빈 값으로 지울 수 있고, 보낸 칸 말고는 그대로', () => {
   const { call } = longformEnv();

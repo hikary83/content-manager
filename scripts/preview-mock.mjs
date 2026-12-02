@@ -122,9 +122,17 @@ function studyAct(action, payload) {
 // EP03 waits for 조이 = ChatGPT (Lumi wrote last), EP02 waits for Lumi (조이 wrote last → 할 일), EP01 has no Drive folder (a ledger row only).
 const longSheet = [
   { ep: 1, title: '소리가 하루 동안 사라진다면', topic: '소리', stage: '공개', publishAt: '2026-11-28 08:00', videoLink: 'https://www.youtube.com/watch?v=MOCKep01aaa', shortsLink: 'https://youtube.com/shorts/MOCKep01sss', thumbUrl: 'https://res.cloudinary.com/demo/image/upload/sample.jpg', memo: '', updatedAt: '2026-11-28 09:10' },
-  { ep: 2, title: '땅속 125m에서 걸려 온 전화', topic: '구봉광산', stage: '예약', publishAt: '2026-12-01 08:00', videoLink: '', shortsLink: '', thumbUrl: 'https://res.cloudinary.com/demo/image/upload/couple.jpg', memo: '세로 쇼츠도 같은 시각 (목업)', updatedAt: '2026-11-30 17:20' },
+  { ep: 2, title: '땅속 125m에서 걸려 온 전화', topic: '구봉광산', stage: '예약', publishAt: '2026-12-01 08:00', videoLink: 'https://youtu.be/MOCKep02vvv', shortsLink: 'https://youtube.com/shorts/MOCKep02sss', thumbUrl: 'https://res.cloudinary.com/demo/image/upload/couple.jpg', memo: '세로 쇼츠도 같은 시각 (목업)', updatedAt: '2026-11-30 17:20' },
   { ep: 3, title: '(목업) 사라진 편지 세 통', topic: '예시주제', stage: '그림', publishAt: '2026-12-05 08:00', videoLink: '', shortsLink: '', thumbUrl: '', memo: '', updatedAt: '2026-12-01 16:40' }
 ].map(item => ({ ...item, revision: 'lf' + item.ep }));
+// v3.13.0 (server 2.26.0): YouTube's public numbers — made up (real numbers never go in the repo). EP02's main video is still
+// scheduled (「공개 전」); a link the mock does not know reads as not public.
+const mockYoutube = { MOCKep01aaa: { public: true, views: 4321, likes: 87, comments: 12 }, MOCKep01sss: { public: true, views: 9876, likes: 210, comments: 5 },
+  MOCKep02vvv: { public: false, status: 'private' }, MOCKep02sss: { public: true, views: 654, likes: 21, comments: 0 } };
+const mockChannel = { subscribers: 345, views: 15000, videos: 4 };
+const ytIdOf = url => (/(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed)\/)([\w-]{11})(?![\w-])/.exec(url || '') || [])[1] || '';
+const ytOf = sheet => sheet && { video: ytIdOf(sheet.videoLink) ? mockYoutube[ytIdOf(sheet.videoLink)] || { public: false, status: '' } : null, shorts: ytIdOf(sheet.shortsLink) ? mockYoutube[ytIdOf(sheet.shortsLink)] || { public: false, status: '' } : null };
+const ytHead = { channel: mockChannel, youtubeAt: '2026-12-02 09:30', youtubeError: '' };
 const mockFile = id => `https://drive.google.com/file/d/${id}/view`;
 const longTalk = {
   3: [
@@ -142,15 +150,15 @@ const longTalk = {
 };
 const talkOf = ep => (longTalk[ep] || []).map(m => ({ ...m, id: `mock-msg-${m.no}${ep === 3 ? '' : '-' + ep}`, url: mockFile(`mock-msg-${m.no}`), side: m.from === '루미' ? 'left' : 'right', topic: m.file.replace(/^\d+_[^_]+_|\.md$/g, '').replace(/-/g, ' '), edited: m.edited || '', size: m.text.length }));
 const waitingOf = last => !last ? '' : last.from === '루미' ? '조이' : ['조이', 'HIKARY'].includes(last.from) ? '루미' : '';
-const cutsMock = [['01', true, 3, 8], ['02', true, 9, 9], ['04', true, 3, 3], ['05', false, 1, 4], ['06', false, 0, 2], ['08', false, 0, 4], ['10', false, 0, 6], ['11', false, 0, 8], ['13', false, 0, 1], ['14', false, 0, 9], ['15', false, 0, 9], ['16', false, 0, 8], ['39', false, 3, 9], ['41', false, 1, 10], ['43', false, 1, 9], ['44', false, 3, 6], ['45', false, 3, 9], ['46', false, 3, 7], ['47', false, 1, 7]];
+const cutsMock = [['01', true, 3, 8], ['02', true, 9, 9], ['04', true, 3, 3], ['05', false, 1, 4], ['06', false, 0, 2], ['08', false, 0, 4], ['09', false, 0, 0, true], ['10', false, 0, 6], ['11', false, 0, 8], ['13', false, 0, 1], ['14', false, 0, 9], ['15', false, 0, 9], ['16', false, 0, 8], ['23', false, 0, 0, true], ['39', false, 3, 9], ['41', false, 1, 10], ['43', false, 1, 9], ['44', false, 3, 6], ['45', false, 3, 9], ['46', false, 3, 7], ['47', false, 1, 7]];
 const longDrive = {
   3: { name: 'EP03-예시주제', topic: '예시주제', folderUrl: 'https://drive.google.com/drive/folders/mock-ep03', mediaUrl: '', checkedAt: '2026-12-01 16:55',
     docs: [{ kind: '대본', name: 'EP03-예시주제_대본_v2.md', version: 2, md: true, older: ['EP03-예시주제_대본.md'], url: mockFile('doc1'), updated: '2026-12-01 15:14', size: 18914 },
       { kind: '스토리보드', name: 'EP03-예시주제_스토리보드_v2.md', version: 2, md: true, older: ['EP03-예시주제_스토리보드.md'], url: mockFile('doc2'), updated: '2026-12-01 15:15', size: 22365 },
       { kind: '이미지 스토리보드', name: 'EP03-예시주제_이미지스토리보드.pdf', version: 1, md: false, older: [], url: mockFile('doc3'), updated: '2026-12-01 00:01', size: 4694870 },
       { kind: '필요이미지목록', name: 'EP03-예시주제_필요이미지목록_v2.md', version: 2, md: true, older: [], url: mockFile('doc4'), updated: '2026-12-01 15:14', size: 30652 }],
-    images: { list: 'EP03-예시주제_필요이미지목록_v2.md', originals: [5, 52], layers: [31, 234], originalsUrl: 'https://drive.google.com/drive/folders/mock-orig', layersUrl: 'https://drive.google.com/drive/folders/mock-layers',
-      cuts: cutsMock.map(([no, original, have, total]) => ({ no, original, layers: [have, total], folderUrl: have ? `https://drive.google.com/drive/folders/mock-cut${no}` : '' })), outside: [] },
+    images: { list: 'EP03-예시주제_필요이미지목록_v2.md', originals: [5, 50], layers: [31, 234], edits: 2, originalsUrl: 'https://drive.google.com/drive/folders/mock-orig', layersUrl: 'https://drive.google.com/drive/folders/mock-layers',
+      cuts: cutsMock.map(([no, original, have, total, edit]) => ({ no, original, edit: !!edit, layers: [have, total], folderUrl: have ? `https://drive.google.com/drive/folders/mock-cut${no}` : '' })), outside: [] },
     files: [{ name: 'EP03-예시주제_컷별이미지-1차.zip', kind: 'ZIP', url: mockFile('z1') }, { name: 'EP03-예시주제_시안-수정.zip', kind: 'ZIP', url: mockFile('z2') }, { name: '00_인물설정_시안.png', kind: '그림', url: mockFile('p1') }] },
   2: { name: 'EP02-구봉광산', topic: '구봉광산', folderUrl: 'https://drive.google.com/drive/folders/mock-ep02', mediaUrl: '', checkedAt: '2026-12-01 16:55',
     docs: [{ kind: '대본', name: '말랑이스토리_구봉광산_대본초안.md', version: 1, md: true, older: [], url: mockFile('doc5'), updated: '2026-11-30 09:33', size: 11561 }, { kind: '이미지 스토리보드', name: '말랑이스토리_구봉광산_스토리보드.pdf', version: 1, md: false, older: [], url: mockFile('doc6'), updated: '2026-11-30 09:34', size: 5674114 }],
@@ -160,8 +168,11 @@ function longAct(action, payload) {
   const ep = payload.ep;
   if (action !== 'longforms' && !(Number.isInteger(ep) && ep >= 1 && ep <= 999)) throw new Error('EP 번호는 1~999 숫자예요.');
   const summary = n => { const d = longDrive[n]; if (!d) return null; const talk = talkOf(n); const last = talk.at(-1); return { name: d.name, topic: d.topic, folderUrl: d.folderUrl, images: { originals: d.images.originals, layers: d.images.layers }, sotong: { count: talk.length, last: last ? { no: last.no, from: last.from, at: last.at } : null, waiting: waitingOf(last), folderUrl: d.folderUrl + '-talk' }, checkedAt: d.checkedAt }; };
-  if (action === 'longforms') return { episodes: [3, 2, 1].map(n => ({ ep: n, sheet: longSheet.find(item => item.ep === n) || null, drive: summary(n) })), stages: ['기획', '대본', '그림', '대본 컨펌', '녹화', '완성 컨펌', '예약', '공개'], driveError: '', checkedAt: '2026-12-01 16:55' };
-  if (action === 'longform') return { ep, sheet: longSheet.find(item => item.ep === ep) || null, drive: longDrive[ep] || null, driveError: '' };
+  if (action === 'longforms') { // 2 s late, like the real Drive read, so the 「읽는 중」 box shows (2026-12-02)
+    const data = { episodes: [3, 2, 1].map(n => { const sheet = longSheet.find(item => item.ep === n) || null; return { ep: n, sheet, drive: summary(n), youtube: ytOf(sheet) }; }), stages: ['기획', '대본', '그림', '대본 컨펌', '녹화', '완성 컨펌', '예약', '공개'], driveError: '', checkedAt: '2026-12-01 16:55', ...ytHead };
+    return new Promise(resolve => setTimeout(() => resolve(data), 2000));
+  }
+  if (action === 'longform') { const sheet = longSheet.find(item => item.ep === ep) || null; return { ep, sheet, drive: longDrive[ep] || null, driveError: '', youtube: ytOf(sheet), ...ytHead }; }
   if (action === 'sotong') { if (!longDrive[ep]) throw new Error(`드라이브에 EP${ep} 폴더가 없어요.`); const talk = talkOf(ep); return { ep, name: longDrive[ep].name, folderUrl: longDrive[ep].folderUrl + '-talk', episodeUrl: longDrive[ep].folderUrl, waiting: waitingOf(talk.at(-1)), messages: talk, others: ep === 3 ? ['메모.md'] : [], checkedAt: '2026-12-01 16:55' }; }
   if (action === 'longformDoc') { const doc = longDrive[ep]?.docs.find(item => item.name === payload.file && item.md); if (!doc) throw new Error('그 문서를 찾지 못했어요. 새로고침해 주세요.'); return { ep, name: doc.name, url: doc.url, updated: doc.updated, text: `# ${doc.kind} (목업)\n\n여기에 그 문서 글이 그대로 보여요.\n\n| 컷 | 장면 | 나레이션 |\n| --- | --- | --- |\n| 01 | 검수실 | 예시 문장이에요. |\n| 02 | 목록 | 예시 문장 둘. |\n\n- 목록 하나\n- 목록 둘` }; }
   if (action === 'longformSave') {

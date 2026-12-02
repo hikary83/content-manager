@@ -245,6 +245,6 @@ function syncStudy_() {
   });
   var added = items.length ? withStudyLock_(function(sheet) { return appendStudies_(sheet, items); }) : [];
   if (newest) props.setProperty('STUDY_SLACK_TS', newest);
-  props.setProperty('STUDY_SYNCED_AT', kst_(new Date())); props.setProperty('STUDY_SLACK_ERROR', '');
+  props.setProperty('STUDY_SYNCED_AT', kst_(new Date())); props.deleteProperty('STUDY_SLACK_ERROR'); // v2.26.0: not '' (an empty row blocks saving in the editor)
   return { added: added.length, slack: true };
 }

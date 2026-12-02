@@ -1296,6 +1296,22 @@
   let ctab = 'short';
   try { if (localStorage.getItem('hikary-content-tab') === 'long') ctab = 'long'; } catch {} // remembered per browser, like 목록 · 캘린더
   let longforms = [], longDriveError = '', longCheckedAt = '', longCall = 0, longFilter = '전체', longPage = 0;
+  // 2026-12-02 (기획팀: 처음 열면 10초 넘게 「아직 편이 없어요」): the first read walks the Drive (13 s cold on the real server), so until
+  // it answers the list says it is loading, a failure says why, and 「아직 편이 없어요」 is left for a read that really found nothing.
+  let longLoaded = false, longLoading = false, longLoadError = '';
+  // v3.13.0 (server 2.26.0, 사람 승인 "공개 숫자부터" 2026-12-02): YouTube's public numbers — each EP's item.youtube { video, shorts }
+  // (null = no link or not read yet · { public: false } = 「공개 전」 · { views, likes, comments }) and the channel's subscribers.
+  let longYoutube = { channel: null, at: '', error: '' };
+  const MALANG_CHANNEL_URL = 'https://www.youtube.com/channel/UCF0h5zdcpsJAx7m4wITKscA';
+  const YPP_SUBSCRIBERS = 1000; // 유튜브 파트너 프로그램: 구독 1,000 + 12개월 롱폼 공개 시청 4,000시간 (CLAUDE.md §9)
+  // One video's numbers like the shorts' 「올린 곳」 line: 조회 (bold) · 좋아요 · 댓글, or 「공개 전」.
+  function ytLine(video) {
+    if (!video) return null;
+    const box = element('div', 'yt-m');
+    if (!video.public) { box.append(element('span', 'dim', '공개 전')); return box; }
+    for (const [key, word] of [['views', '조회'], ['likes', '좋아요'], ['comments', '댓글']]) if (video[key] !== null && video[key] !== undefined) box.append(element('span', '', `${word} ${num(video[key])}`));
+    return box;
+  }
   const OWNER_STAGES = ['대본 컨펌', '완성 컨펌'];
   const stageClass = stage => !stage ? '' : OWNER_STAGES.includes(stage) ? 'owner' : stage === '예약' ? 'sched' : stage === '공개' ? 'done' : stage === '기획' ? 'idea' : 'work';
   const epName = ep => `EP${String(ep).padStart(2, '0')}`;
@@ -1323,7 +1339,12 @@
     const box = element('span', 'talk');
     if (!sotong) { box.append(element('span', 'dim', '드라이브 폴더 없음')); return box; }
     const last = sotong.last; const no = last ? String(last.no).padStart(2, '0') : '';
-    if (sotong.waiting) { box.append(element('i', `sdot ${sotong.waiting === '루미' ? 'or' : 'gr'}`), element('b', '', sotong.waiting === '루미' ? '루미 차례' : '조이 차례'), document.createTextNode(` · ${no}`)); if (!short && last) box.append(element('small', '', `${shortDate(last.at)}부터`)); }
+    if (sotong.waiting) {
+      const head = element('span', 'tk'); // the dot, whose turn and the number as one block, centred together (v3.12.1)
+      const who = element('b'); who.append(element('i', `sdot ${sotong.waiting === '루미' ? 'or' : 'gr'}`), document.createTextNode(sotong.waiting === '루미' ? '루미 차례' : '조이 차례'));
+      head.append(who, element('span', 'n', `· ${no}`));
+      box.append(head); if (!short && last) box.append(element('small', '', `${shortDate(last.at)}부터`));
+    }
     else box.append(element('span', 'dim', last ? `글 ${sotong.count}개 · ${shortDate(last.at.slice(0, 10))}` : '아직 글 없음'));
     return box;
   }
@@ -1334,9 +1355,15 @@
     row.append(name, track, element('em', 'pn', `${have}/${total}`)); return row;
   }
   async function loadLongforms(refresh = false) {
-    const call = ++longCall; const data = await HikaryApi.request('longforms', refresh ? { refresh: true } : {}); if (call !== longCall) return;
-    longforms = data.episodes || []; longDriveError = data.driveError || ''; longCheckedAt = data.checkedAt || '';
-    renderLong(); renderDashboard(); renderCalendar();
+    const call = ++longCall; longLoading = true; if (!longLoaded) renderLong();
+    try {
+      const data = await HikaryApi.request('longforms', refresh ? { refresh: true } : {}); if (call !== longCall) return;
+      longforms = data.episodes || []; longDriveError = data.driveError || ''; longCheckedAt = data.checkedAt || ''; longLoaded = true; longLoadError = '';
+      longYoutube = { channel: data.channel || null, at: data.youtubeAt || '', error: data.youtubeError || '' };
+      renderDashboard(); renderCalendar();
+      if (view === 'longform' && ep && !ep.edit) renderEp(); // the page's numbers follow the list (a link saved in 정보 is read here)
+    } catch (error) { if (call === longCall) longLoadError = error.message || '롱폼 목록을 읽지 못했어요.'; throw error; }
+    finally { if (call === longCall) { longLoading = false; renderLong(); } }
   }
   const LONG_FILTERS = {
     전체: () => true, '루미 차례': item => item.drive?.sotong?.waiting === '루미', '조이 차례': item => item.drive?.sotong?.waiting === '조이',
@@ -1358,10 +1385,28 @@
     for (const node of $('longFilters').children) node.querySelector('b').textContent = longforms.filter(LONG_FILTERS[node.dataset.filter]).length;
     $('longAt').textContent = longCheckedAt ? `드라이브 ${longCheckedAt.slice(11)} 확인` : '';
     $('longError').hidden = !longDriveError; $('longError').textContent = longDriveError;
+    renderChannel();
     const shown = longforms.filter(item => LONG_FILTERS[longFilter](item) && `${epName(item.ep)} ep${item.ep} ${item.ep} ${longTitle(item)} ${longTopic(item)} ${item.sheet?.memo || ''}`.toLowerCase().includes(query));
     const [page, at] = pageOf(shown, longPage, $('longFoot'), next => { longPage = next; renderLong(); toListTop($('longforms').parentElement); }); longPage = at;
     $('longforms').replaceChildren(...page.map(longRow));
-    if (!shown.length) $('longforms').append(emptyBox(longforms.length ? '조건에 맞는 편이 없어요.' : '아직 편이 없어요.', longforms.length ? '검색어나 보기를 바꿔 보세요.' : '드라이브 「말랑이스토리」에 EP 폴더를 만들면 여기에 생겨요.'));
+    if (!shown.length) $('longforms').append(!longLoaded && longLoadError ? emptyBox('롱폼 목록을 읽지 못했어요.', `${longLoadError} — ↻로 다시 읽어 보세요.`)
+      : !longLoaded ? waitingBox('드라이브에서 편을 읽는 중… 처음 한 번은 10~20초 걸려요.')
+      : emptyBox(longforms.length ? '조건에 맞는 편이 없어요.' : '아직 편이 없어요.', longforms.length ? '검색어나 보기를 바꿔 보세요.' : '드라이브 「말랑이스토리」에 EP 폴더를 만들면 여기에 생겨요.'));
+  }
+  // 구독 ○○ / 1,000 over the list — the channel's subscribers toward YPP, and when YouTube was read.
+  function renderChannel() {
+    const box = $('longChannel'); const { channel, at, error } = longYoutube;
+    box.hidden = !channel && !error; if (box.hidden) return;
+    const nodes = [];
+    if (channel) {
+      const subs = channel.subscribers;
+      const bar = progress('구독', [subs ?? 0, YPP_SUBSCRIBERS], MALANG_CHANNEL_URL); bar.classList.add('ch');
+      bar.querySelector('.pn').textContent = subs === null ? '구독자 수 숨김' : `${num(subs)} / ${num(YPP_SUBSCRIBERS)}`;
+      const head = element('div', 'lc-h'); head.append(element('b', '', '말랑이 스토리'), element('small', 'dim', `수익 창출 조건 중 구독 1,000명 (시청 4,000시간은 아직 못 읽어요)${at ? ` · 유튜브 ${shortDate(at)} 읽음` : ''}`));
+      nodes.push(head, bar);
+    }
+    if (error) nodes.push(element('p', 'hint warn', error));
+    box.replaceChildren(...nodes);
   }
   function longRow(item) {
     const tr = element('div', 'tr row lf'); tr.onclick = event => { if (!event.target.closest('a,button')) location.hash = `#longform/${item.ep}`; };
@@ -1372,6 +1417,15 @@
     if (item.drive) stuff.append(progress('원본', item.drive.images.originals), progress('레이어', item.drive.images.layers)); else stuff.append(element('span', 'dim', item.sheet ? '코드 그림 편' : '—'));
     const when = element('div', 'when'); const at = item.sheet?.publishAt || '';
     when.append(document.createTextNode(at ? publishText(at) : '—')); if (dday(at)) when.append(element('small', '', dday(at)));
+    const { video, shorts } = item.youtube || {}; // v3.13.0: 본편 views big, 쇼츠 small
+    if (video || shorts) {
+      const yt = element('div', 'yt-when');
+      if (video) yt.append(video.public ? element('b', '', `조회 ${num(video.views ?? 0)}`) : element('span', 'dim', '공개 전'));
+      if (shorts?.public) yt.append(element('small', '', `쇼츠 ${num(shorts.views ?? 0)}`));
+      yt.title = [video && (video.public ? `본편 조회 ${num(video.views ?? 0)} · 좋아요 ${num(video.likes ?? 0)} · 댓글 ${num(video.comments ?? 0)}` : '본편 공개 전'),
+        shorts && (shorts.public ? `쇼츠 조회 ${num(shorts.views ?? 0)} · 좋아요 ${num(shorts.likes ?? 0)} · 댓글 ${num(shorts.comments ?? 0)}` : '쇼츠 공개 전')].filter(Boolean).join('\n');
+      when.append(yt);
+    }
     tr.append(ep, box, element('div', 'lf-stage'), element('div', 'lf-talk'), stuff, when);
     tr.children[2].append(stageChip(item.sheet?.stage)); tr.children[3].append(talkLine(item.drive?.sotong));
     return tr;
@@ -1506,16 +1560,18 @@
     const img = drive.images; const pics = element('section', 'ep-sec');
     pics.append(element('h2', '', img.list ? `그림 — ${img.list.replace(/^.*?필요이미지목록/, '필요이미지목록').replace(/\.md$/i, '').replace('_v', ' v')} 기준` : '그림'));
     const card = element('div', 'prog-card'); card.append(progress('컷 원본', img.originals, img.originalsUrl), progress('레이어', img.layers, img.layersUrl));
+    if (img.edits) card.firstChild.querySelector('.pn').textContent += ` · 편집 ${img.edits}`; // cuts made in editing are not counted (2026-12-02)
     if (img.layers[1]) card.lastChild.querySelector('.pn').textContent += ` · ${Math.round(img.layers[0] / img.layers[1] * 100)}%`;
     if (img.cuts.length) {
       const grid = element('div', 'cuts');
       for (const cut of img.cuts) {
-        const [have, total] = cut.layers; const cls = total ? (have >= total ? 'full' : have ? 'part' : '') : cut.original ? 'full' : '';
+        const [have, total] = cut.layers; const cls = cut.edit ? 'edit' : total ? (have >= total ? 'full' : have ? 'part' : '') : cut.original ? 'full' : '';
         const cell = cut.folderUrl ? link('', cut.folderUrl, `cut ${cls}`) : element('span', `cut ${cls}`);
-        cell.append(element('b', '', cut.no), element('span', '', total ? `${have}/${total}` : cut.original ? '원본 ✓' : '원본'));
-        cell.title = `${cut.no}컷 · ${total ? `레이어 ${have}/${total}` : '원본 한 장'}${cut.original === null ? '' : cut.original ? ' · 원본 있음' : ' · 원본 아직'}`; grid.append(cell);
+        cell.append(element('b', '', cut.no), element('span', '', cut.edit ? '편집' : total ? `${have}/${total}` : cut.original ? '원본 ✓' : '원본'));
+        cell.title = cut.edit ? `${cut.no}컷 · 편집에서 만들어요 (목록: 다른 컷 재사용 · 원본 따로 없음)`
+          : `${cut.no}컷 · ${total ? `레이어 ${have}/${total}` : '원본 한 장'}${cut.original === null ? '' : cut.original ? ' · 원본 있음' : ' · 원본 아직'}`; grid.append(cell);
       }
-      const legend = element('div', 'cut-legend'); for (const [cls, text] of [['full', '다 옴'], ['part', '오는 중'], ['', '아직']]) { const span = element('span'); span.append(element('i', `cut-i ${cls}`), document.createTextNode(text)); legend.append(span); }
+      const legend = element('div', 'cut-legend'); for (const [cls, text] of [['full', '다 옴'], ['part', '오는 중'], ['', '아직'], ...(img.edits ? [['edit', '편집에서 (원본 없음)']] : [])]) { const span = element('span'); span.append(element('i', `cut-i ${cls}`), document.createTextNode(text)); legend.append(span); }
       legend.append(element('span', 'dim', '· 칸을 누르면 그 컷 폴더 ↗'));
       card.append(grid, legend);
     }
@@ -1560,6 +1616,7 @@
     const item = longforms.find(one => one.ep === no); if (item) item.sheet = episode;
     if (ep?.no === no && ep.page) ep.page.sheet = episode;
     renderLong(); renderDashboard(); renderCalendar();
+    if ('videoLink' in changes || 'shortsLink' in changes) void loadLongforms().catch(() => {}); // v3.13.0: the server reads a new link's numbers
   }
   function renderInfo(sheet, drive) {
     const box = $('epInfo');
@@ -1580,8 +1637,12 @@
       fhead.append(button('✎ 고치기', () => { ep.edit = { draft: editOf(sheet), base: editOf(sheet) }; renderEp(); }, 'btn sm white'));
       const factRows = element('div', 'info');
       kv(factRows, '공개일', sheet?.publishAt ? `${publishText(sheet.publishAt)}${dday(sheet.publishAt) ? ' · ' + dday(sheet.publishAt) : ''}` : '');
-      kv(factRows, '본편', https(sheet?.videoLink) ? link(`▶ ${sheet.videoLink.replace(/^https:\/\/(www\.)?/, '')}`, sheet.videoLink) : '');
-      kv(factRows, '쇼츠', https(sheet?.shortsLink) ? link(`▶ ${sheet.shortsLink.replace(/^https:\/\/(www\.)?/, '')}`, sheet.shortsLink) : '');
+      // v3.13.0: under each link YouTube's public numbers (the list's copy is the newest — a link saved here is read by the list)
+      const yt = longforms.find(one => one.ep === ep.no)?.youtube ?? ep.page?.youtube ?? null;
+      const linkWith = (url, video) => { if (!https(url)) return ''; const box = element('div'); box.append(link(`▶ ${url.replace(/^https:\/\/(www\.)?/, '')}`, url)); const line = ytLine(video); if (line) box.append(line); return box; };
+      kv(factRows, '본편', linkWith(sheet?.videoLink, yt?.video));
+      kv(factRows, '쇼츠', linkWith(sheet?.shortsLink, yt?.shorts));
+      if (yt?.video || yt?.shorts) kv(factRows, '유튜브 숫자', element('span', 'dim', `${shortDate(longYoutube.at || ep.page?.youtubeAt || '') || '—'} 읽음 · 6시간마다 다시 읽고, ↻는 바로`));
       kv(factRows, '메모', sheet?.memo ? element('div', 'memo', sheet.memo) : '');
       facts.append(fhead, factRows);
     }
@@ -1681,9 +1742,11 @@
   async function start() {
     try { const status = await HikaryApi.request('status'); $('connectionState').textContent = `연결됨 · 서버 ${status.version}`; $('connectionState').classList.add('ok'); useStatus(status); }
     catch (error) { if (error.auth) return; $('connectionState').textContent = '서버 연결 실패'; throw error; }
+    // v3.12.0: the long-form list reads the Drive (13 s cold, then a 10-minute cache on the server) — the slowest call, so it starts
+    // first and runs beside the rest instead of after it (2026-12-02); the 롱폼 tab says 「읽는 중」 until it answers.
+    void loadLongforms().catch(() => {});
     await load(); await loadRequests().catch(() => {}); await loadStudies().catch(() => {}); notice('');
     void loadReport(); // fills the Coupang cards when it comes back; the page does not wait for it
-    void loadLongforms().catch(() => {}); // v3.12.0: reads the Drive (10-minute cache on the server), so it comes after the rest
     if (view === 'longform' && ep && !ep.page && !ep.loading) void loadEp(false); // an episode link opened before logging in
   }
   $('loginForm').onsubmit = event => {
@@ -1700,7 +1763,7 @@
     if (all && !confirm('휴대폰·다른 PC에 남은 로그인도 모두 끝낼까요?')) return;
     void task(async () => {
       try { await HikaryApi.logout(all); }
-      finally { rows = []; requests = []; studies = []; longforms = []; ep = null; render(); showLogin(all ? '모든 기기에서 로그아웃했어요.' : '로그아웃했어요.', false); }
+      finally { rows = []; requests = []; studies = []; longforms = []; longLoaded = false; longLoadError = ''; ep = null; render(); showLogin(all ? '모든 기기에서 로그아웃했어요.' : '로그아웃했어요.', false); }
     });
   }
   $('logoutHere').onclick = () => signOut(false);
