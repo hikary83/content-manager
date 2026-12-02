@@ -1,4 +1,4 @@
-# HIKARY 콘텐츠 관리 v3.11.3
+# HIKARY 콘텐츠 관리 v3.12.0
 
 2026-11-06 · GitHub Pages + Google Apps Script + Google Sheets. 콘텐츠는 Claude에서 만든다.
 
@@ -6,7 +6,7 @@
 
 - 작업 기준은 저장소 맨 위 [CLAUDE.md](CLAUDE.md)(지시서)입니다. 어느 PC에서든 Claude가 이 파일을 먼저 읽습니다.
 - `docs/`: 「기록」(업로드 관리)·「상품 찾기」 두 탭. Pages 설정은 `main` / `/docs`.
-- `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`), 시간 트리거 `syncPublishing`. Gemini 동작은 되돌리기 대비로 남아 있습니다.
+- `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`) · `longforms` · `longform` · `sotong` · `longformDoc` · `longformSave`(v3.12.0, `backend/Longform.js` — 드라이브 읽기 전용, 「롱폼」 탭은 웹 정보 탭 · 등록 도구가 써요), 시간 트리거 `syncPublishing`. Gemini 동작은 되돌리기 대비로 남아 있습니다.
 - `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
 - `scripts/preview-mock.mjs`: 가짜 데이터로 웹 확인 (http://127.0.0.1:4175/). `scripts/preview-content.mjs`: 실제 서버로 웹 확인 (http://127.0.0.1:4173/).
 - `scripts/reel/`: 사진 4장 + `video-job.json` → ffmpeg 무자막 MP4.
@@ -14,6 +14,32 @@
 - `app/`, `worker/`, `db/` 등은 이전 Sites/React 코드입니다. Pages 배포에는 포함하지 않습니다. 백업 태그: `legacy-chatgpt-sites-2026-08-11`.
 
 ## 최초 연결
+
+### v3.12.0 롱폼(말랑이 스토리) — 「콘텐츠」 숏폼 | 롱폼, 편 페이지 (2026-12-01, 서버 2.25.0)
+
+- HIKARY님: "콘텐츠 메뉴에 탭으로 숏폼 / 롱폼 나누고 숏폼은 현상태 유지 롱폼은 말랑이스토리 관리하는거 두고 클릭하면 소통이나 소재나 그런걸 관리하는 페이지" · "의견대로 하고" (2026-12-01). 소통 · 소재는 보기만, 정보는 고칠 수 있어요 (2단계 ①②, 2026-12-02 — 1단계와 같이 v3.12.0으로 내보내요).
+- 「콘텐츠」 맨 위 탭 **숏폼 | 롱폼**. 숏폼은 그대로예요. 롱폼은 한 편에 한 줄(단계 · 소통 차례 · 소재 진행 · 공개일)이에요. 줄을 누르면 편 페이지 `#longform/3`(`/files` · `/info`) — **소통 · 소재 · 정보**.
+  - 소통: 드라이브 `말랑이스토리 › EP03-… › 소통`의 `번호_보낸쪽_주제.md`를 말풍선으로 보여 줘요 (루미 왼쪽 · 조이 · HIKARY 오른쪽 — 조이는 챗GPT, 이름에 GPT라고 와도 조이로 읽음, 최근 2개만 펼침, 같은 대화 링크는 「↑ 03 …」 칩). 맨 아래 「조이 답변 기다리는 중 / 루미 확인 기다리는 중」.
+  - 소재: 대본 · 스토리보드 · 이미지 스토리보드 · 필요이미지목록(가장 높은 판, md는 「보기」로 펼침), 필요이미지목록과 맞춘 원본 · 레이어 진행과 컷마다 칸, 그 밖의 파일.
+  - 정보: 운영대장 「롱폼」 탭의 단계 · 공개일 · 본편/쇼츠 링크 · 썸네일 · 메모.
+    - ① 단계: 칩 8개 중 하나를 누르면 바로 저장해요 (그 칸 하나만 보내요).
+    - ② 공개일 · 본편/쇼츠 링크 · 메모: 「✎ 고치기」 → 칸을 고치고 「저장」. 공개일은 날짜 · 시각 칸(날짜를 고르면 시각은 08:00), 「공개일 지우기」. 링크는 유튜브 주소만 받아요 (칸 아래에 바로 알림).
+    - 「고치기」 뒤 **손댄 칸만** 보내요. 그사이 다른 곳(루미의 `longform` 명령)에서 이 편이 바뀌면 서버가 막고(revision), 웹이 최신 줄을 저절로 다시 읽어요. 손대지 않은 칸은 새 값으로 바뀌고, 고친 칸은 그대로 남아요. 다시 「저장」하면 돼요.
+    - 고치던 글은 그 편을 열어 둔 동안 남아요 (목록에 갔다 와도). 창을 닫거나 새로고침하면 먼저 물어요. 썸네일은 그대로 `longform-thumb`로 올려요.
+    - 휴대폰: 칸 글자 16px(눌러도 화면이 커지지 않음), 「취소 · 저장」 줄은 아래 탭 위에 붙어 있어요.
+  - 로그인하기 전에 편 주소(`#longform/3/info`)로 들어와도, 로그인하면 그 편을 다시 읽어요.
+  - 대시보드 「할 일」에 「EP02 소통 — 루미 확인 기다리는 중」, 캘린더에 롱폼 공개일(보라 칸 · 예약 전은 점선). 「＋ 비어 있음」과 Buffer 칸은 쇼츠만 세요.
+  - md는 `docs/js/md.js`가 글자로만 넣어요 (HTML로 끼우지 않음, http(s) 링크만, 그림은 링크로).
+- 서버 `backend/Longform.js`: `longforms` · `longform {ep}` · `sotong {ep}` · `longformDoc {ep, file}` · `longformSave {ep, …}` (세션 · 도구 키). 운영대장 새 탭 **「롱폼」**(EP · 제목 · 주제 · 단계 · 공개일 · 본편 링크 · 쇼츠 링크 · 썸네일 · 메모 · 고친 때)은 처음 저장할 때 만들어요. 단계는 기획 · 대본 · 그림 · 대본 컨펌 · 녹화 · 완성 컨펌 · 예약 · 공개.
+  - 웹이 보내는 것은 EP 번호(1~999)와 그 편 폴더의 md 이름뿐이에요. 서버가 말랑이스토리 → EP.. → 소통 · 영상제작이미지로만 내려가요.
+  - 문서 · 그림 장수는 편마다 10분 캐시(↻는 새로), 소통 목록은 매번 새로, 파일 글은 「파일 ID + 고친 시각」으로 6시간 캐시.
+- 등록 도구: `longforms` · `longform <EP> 칸=값 …`(제목 · 주제 · 단계 · 공개일 · 본편 · 쇼츠 · 썸네일 · 메모) · `longform-thumb <EP> <png>`(Cloudinary `hikary/longform/EP03`).
+- **배포 순서 (권한이 하나 늘어요 — `drive.readonly`)**
+  1. `clasp --auth .clasprc.hikary-personal.json push --force`
+  2. **바로** Apps Script 편집기에서 `checkLongformDrive` 실행 → 「권한 검토」 → 개인 계정 → 「확인하지 않은 앱」 → 「고급」 → 이동 → 「Google Drive의 모든 파일 보기 및 다운로드」 허용. 실행 기록에 「말랑이스토리: … EP03-…, EP02-…」가 찍히면 돼요. (10분 트리거는 편집기 최신 코드로 돌아서, push부터 허용까지 사이에 한 번 실패할 수 있어요.)
+  3. `create-version` → `update-deployment`(배포 ID 그대로).
+  4. 웹(`main` → Pages).
+  - 폴더는 스크립트 속성 `LONGFORM_DRIVE_FOLDER`가 있으면 그것, 없으면 내 드라이브 `[개인자료] › SNS Content Manager › 말랑이스토리`를 찾아 그 ID를 저장해요. 폴더를 옮기면 속성에 새 ID를 넣어요.
 
 ### v3.11.3 「지표」 다시 받기 — 20곳씩 나눠 묻기 (2026-11-23, 서버 2.24.0)
 

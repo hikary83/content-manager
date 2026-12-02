@@ -22,6 +22,10 @@
 //   node tools/register.mjs template <id> <clip.mp4>   v3.10.0: a 3–5 second example for 「설정 → 템플릿」 (▶), at hikary/templates/<id>-example
 //                                                      — its address goes in that line's `example` in docs/js/templates.js.
 //   node tools/register.mjs template-default           v3.10.0 (server 2.22.0): the owner's defaults from 「설정」 — template, 인스타 형식, 게시 시각
+//   node tools/register.mjs longforms                  v3.12.0 (server 2.25.0): 말랑이 스토리 — every EP (ledger tab 「롱폼」 + the Drive folders)
+//   node tools/register.mjs longform <EP> 칸=값 …        one EP's row in 「롱폼」: 제목 · 주제 · 단계 · 공개일 · 본편 · 쇼츠 · 썸네일 · 메모
+//                                                      (단계: 기획 · 대본 · 그림 · 대본컨펌 · 녹화 · 완성컨펌 · 예약 · 공개 — 띄어쓰기는 없어도 돼요)
+//   node tools/register.mjs longform-thumb <EP> <png>   the 1280×720 thumbnail on Cloudinary (hikary/longform/EP03) → that EP's 썸네일
 // Run "save" only after the owner confirms the content (「컨펌」, CLAUDE.md §2). It writes to the real sheet.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -191,6 +195,28 @@ export async function studyWrite(ref, fileOrStatus, status, send = request) {
   if (status) { if (!STUDY_STATES.includes(status)) throw new Error(`상태는 ${STUDY_STATES.join('·')} 중 하나예요.`); changes.status = status; }
   return send('studyUpdate', { ids, ...changes });
 }
+// v3.12.0 (server 2.25.0) 롱폼: 「제목=땅속 125m에서 걸려 온 전화」 「단계=대본컨펌」 「공개일="2026-12-05 08:00"」 → the longformSave payload.
+const LONGFORM_FIELDS = { 제목: 'title', 주제: 'topic', 단계: 'stage', 공개일: 'publishAt', 본편: 'videoLink', 쇼츠: 'shortsLink', 썸네일: 'thumbUrl', 메모: 'memo' };
+const LONGFORM_STAGES = ['기획', '대본', '그림', '대본 컨펌', '녹화', '완성 컨펌', '예약', '공개'];
+export function longformChanges(ep, pairs) {
+  const number = Number(ep);
+  if (!/^\d{1,3}$/.test(String(ep)) || number < 1) throw new Error('EP 번호는 1~999 숫자예요 (예: longform 3 단계=그림).');
+  const payload = { ep: number };
+  for (const pair of pairs) {
+    const at = pair.indexOf('='); const name = at > 0 ? pair.slice(0, at).trim() : ''; let value = at > 0 ? pair.slice(at + 1).trim() : '';
+    if (!LONGFORM_FIELDS[name]) throw new Error(`「${pair}」 — 칸은 ${Object.keys(LONGFORM_FIELDS).join(' · ')} 중 하나예요 (칸=값).`);
+    if (name === '단계' && value) value = LONGFORM_STAGES.find(stage => stage.replace(/\s/g, '') === value.replace(/\s/g, '')) || value; // 대본컨펌 → 대본 컨펌
+    payload[LONGFORM_FIELDS[name]] = value;
+  }
+  if (Object.keys(payload).length < 2) throw new Error('바꿀 칸을 하나 이상 적어요 (예: longform 3 단계=그림).');
+  return payload;
+}
+export async function longformThumb(ep, file, send = request, put = cloudinary) {
+  const { ep: number } = longformChanges(ep, ['메모=']);
+  const uploaded = await put(file, 'image', `hikary/longform/EP${String(number).padStart(2, '0')}`);
+  return { uploaded, saved: await send('longformSave', { ep: number, thumbUrl: uploaded.secure_url }) };
+}
+
 // One time: the owner's KakaoTalk 「나와의 채팅」 export (.txt) — every link with its message's time, the rest of the message as the memo.
 // ponytail: these are the common export shapes (PC 「[이름] [오후 3:20] 글」 under 「--- 2026년 11월 13일 목요일 ---」, phone
 // 「2026년 11월 13일 오후 3:20, 이름 : 글」 or 「2026. 11. 13. 오후 3:20, 이름 : 글」); match them to the real file when it comes.
@@ -267,11 +293,28 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const up = await template(file, process.argv[4]);
     const clip = /\.mp4$/i.test(process.argv[4]);
     console.log(`template ${file}${clip ? ' example' : ''}: ${up.secure_url}\n${up.width}x${up.height}${clip ? ` · ${Math.round(up.duration)}s · ${(up.bytes / 1e6).toFixed(1)}MB → docs/js/templates.js 그 줄의 example에 넣어요` : ' → docs/js/templates.js 그 줄의 preview에 넣어요'}`);
+  } else if (command === 'longforms') {
+    const data = await request('longforms', { refresh: true });
+    for (const item of data.episodes) {
+      const s = item.sheet || {}; const d = item.drive; const img = d?.images; const talk = d?.sotong;
+      const count = ([have, total]) => total ? `${have}/${total}` : `${have}장`;
+      console.log(`EP${String(item.ep).padStart(2, '0')}  ${s.stage || '—'}  ${s.publishAt || '공개일 —'}  ${s.title || d?.topic || ''}`
+        + `  · 소통 ${talk ? `${talk.count}개${talk.last ? ` · 마지막 ${String(talk.last.no).padStart(2, '0')} ${talk.last.from}` : ''}${talk.waiting ? ` · ${talk.waiting} 차례` : ''}` : '—'}`
+        + `  · 그림 ${img ? `원본 ${count(img.originals)} 레이어 ${count(img.layers)}` : '—'}  · 시트 ${item.sheet ? '✓' : '✕'} 드라이브 ${d ? '✓' : '✕'}`);
+    }
+    if (data.driveError) console.log(`드라이브: ${data.driveError}`);
+    if (!data.episodes.length) console.log('편이 없어요.');
+  } else if (command === 'longform' && file && process.argv[4]) {
+    const { episode } = await request('longformSave', longformChanges(file, process.argv.slice(4)));
+    console.log(`EP${episode.ep} 저장: ${Object.entries(LONGFORM_FIELDS).map(([name, key]) => episode[key] ? `${name} ${episode[key]}` : '').filter(Boolean).join(' · ')} (${episode.updatedAt})`);
+  } else if (command === 'longform-thumb' && file && process.argv[4]) {
+    const { uploaded, saved } = await longformThumb(file, process.argv[4]);
+    console.log(`EP${saved.episode.ep} 썸네일: ${uploaded.secure_url}\n${uploaded.width}x${uploaded.height}`);
   } else if (command === 'template-default') {
     const d = await defaults();
     console.log(`템플릿 ${d.template ? `${d.templateName} (${d.template})` : '없음'} · 인스타 ${d.instagramType} · 게시 ${d.publishTime}`);
   } else {
-    console.log('usage: node tools/register.mjs list [out.json] | save <entry.json> | link <coupang url> | requests | request <id> <대기|진행|완료> | request-add <coupang url> [상품명] | draft <요청 id> <contents/폴더> | video <entry.json> [mp4] | cover <entry.json> [png] | template <id> <image|clip.mp4> | template-default | studies [all] | study <S12|id> <결과.md|상태|말머리> [상태] | study-import <카톡.txt> [--save]');
+    console.log('usage: node tools/register.mjs list [out.json] | save <entry.json> | link <coupang url> | requests | request <id> <대기|진행|완료> | request-add <coupang url> [상품명] | draft <요청 id> <contents/폴더> | video <entry.json> [mp4] | cover <entry.json> [png] | template <id> <image|clip.mp4> | template-default | studies [all] | study <S12|id> <결과.md|상태|말머리> [상태] | study-import <카톡.txt> [--save] | longforms | longform <EP> 칸=값 … | longform-thumb <EP> <png>');
     process.exitCode = 1;
   }
 }

@@ -35,7 +35,7 @@ function runtime({ legacy = false } = {}) {
     UrlFetchApp: { fetch() { fetches++; throw new Error('unexpected network'); } },
     CacheService: { getScriptCache: () => ({ get: key => cache.get(key) ?? null, put: (key, value) => cache.set(key, value) }) }
   });
-  for (const name of ['Code','Product','Gemini','Coupang','Requests','Publish','Auth','Study','Settings']) vm.runInContext(readFileSync(new URL(`../backend/${name}.js`,import.meta.url),'utf8'),context);
+  for (const name of ['Code','Product','Gemini','Coupang','Requests','Publish','Auth','Study','Settings','Longform']) vm.runInContext(readFileSync(new URL(`../backend/${name}.js`,import.meta.url),'utf8'),context);
   props.set('TOOL_KEY', TOOL);
   const raw = context.doPost; context.doPost = event => { const body = JSON.parse(event.postData.contents); if (!('token' in body)) body.token = TOOL; return raw({ postData: { contents: JSON.stringify(body) } }); };
   return { context, rows, props, tabs, cache, writes: () => writes, fetches: () => fetches };
@@ -911,4 +911,146 @@ test('v2.23.0 템플릿 이름·설명 바꾸기 — 20자·40자까지, 빈 칸
   assert.match(call({ changes: { templates: { ...base, names: { vivid: '가'.repeat(21) } } }, revision: revision() }).error, /이름은 20자까지/);
   assert.match(call({ changes: { templates: { ...base, notes: { vivid: '가'.repeat(41) } } }, revision: revision() }).error, /설명은 40자까지/);
   for (const names of [['생생'], { '../x': '생생' }, { vivid: 3 }]) assert.match(call({ changes: { templates: { ...base, names } }, revision: revision() }).error, /이름 모양/, JSON.stringify(names));
+});
+
+// ── v2.25.0 롱폼 (Longform.js): the ledger tab 「롱폼」 + the owner's Drive 「[개인자료] › SNS Content Manager › 말랑이스토리」, read only.
+// A fake Drive: folders and files with the getters DriveApp gives, searchFiles for 「'id' in parents or …」, and a count of reads.
+function fakeDrive(tree) {
+  let next = 0; const byId = new Map(); const reads = { blobs: 0, searches: 0, roots: 0 };
+  const iter = list => { let i = 0; return { hasNext: () => i < list.length, next: () => list[i++] }; };
+  const file = f => { const id = 'f' + (++next); const node = { id, ...f, getId: () => id, getName: () => node.name, getUrl: () => `https://drive.google.com/file/d/${id}/view`,
+    getDateCreated: () => new Date(node.created || '2026-12-01T14:55:00+09:00'), getLastUpdated: () => new Date(node.updated || node.created || '2026-12-01T14:55:00+09:00'),
+    getSize: () => node.size ?? Buffer.byteLength(node.text || ''), getBlob: () => ({ getDataAsString: () => { reads.blobs++; return node.text || ''; } }) }; byId.set(id, node); return node; };
+  const folder = f => { const id = 'd' + (++next); const node = { id, name: f.name, files: (f.files || []).map(file), folders: (f.folders || []).map(folder),
+    getId: () => id, getName: () => node.name, getUrl: () => `https://drive.google.com/drive/folders/${id}`,
+    getFolders: () => iter(node.folders), getFiles: () => iter(node.files), getFoldersByName: name => iter(node.folders.filter(item => item.name === name)) }; byId.set(id, node); return node; };
+  const root = folder(tree);
+  return { reads, root, byId, folder,
+    getRootFolder: () => { reads.roots++; return root; },
+    getFolderById: id => { const node = byId.get(id); if (!node?.folders) throw new Error('no such folder'); return node; },
+    searchFiles: query => { reads.searches++; const ids = [...query.matchAll(/'([^']+)' in parents/g)].map(m => m[1]); return iter(ids.flatMap(id => byId.get(id)?.files || [])); } };
+}
+const at = (hm, day = '2026-12-01') => `${day}T${hm}:00+09:00`;
+const ep03Plan = '# 목록\n\n### 01 `01_covered_diary.png` · 1차\n| 맨 아래 | `01-배경.png` | 책상 |\n| 소품 | `01-난중일기.png` | 표지 |\n\n### 02 `02_inventory_gap.png` · 1차\n| 맨 아래 | `02-배경.png` | |\n| 캐릭터 | `02-말랑이A.png` | |\n| 캐릭터 | `02-말랑이B.png` | |\n\n### 03 `03_title_black.png` · 1차\n03은 원본 한 장.\n\n분리 이미지는 5개다. `01-배경.png`는 35컷에서 다시 써요.';
+function longformTree() {
+  return { name: '내 드라이브', folders: [{ name: '[개인자료]', folders: [{ name: 'SNS Content Manager', folders: [{ name: '말랑이스토리', files: [{ name: '말랑이스토리_챗GPT_지침서.md', text: '지침' }], folders: [
+    { name: 'EP03-난중일기', files: [
+        { name: 'EP03-난중일기_대본.md', text: '# 대본 v1', updated: at('23:13', '2026-11-30') }, { name: 'EP03-난중일기_대본_v2.md', text: '# 대본 v2', updated: at('15:14') },
+        { name: 'EP03-난중일기_스토리보드_v2.md', text: '# 보드' }, { name: 'EP03-난중일기_이미지스토리보드.pdf', size: 4694870 }, { name: 'EP03-난중일기_필요이미지목록_v2.md', text: ep03Plan }, { name: 'desktop.ini', text: '[x]' }],
+      folders: [
+        { name: '소통', files: [
+          { name: '02_HIKARY_EP03-수정-답변.md', text: '# 02_HIKARY_EP03-수정-답변 (2026-12-01)\n\n반영했어요.', created: at('15:15') },
+          { name: '00_루미_소통-안내.md', text: '# 00_루미_소통-안내 — 쓰는 법\n\n안내', created: at('14:55') },
+          { name: '05_루미_EP03-레이어-A묶음-요청.md', text: '# 05\n\n| 컷 | 장수 |\n| --- | --- |\n| 02 | 9 |', created: at('16:33') },
+          { name: '04_챗GPT_EP03-편지레이어-반영답변.md', text: '답변', created: at('16:06'), updated: at('16:40') },
+          { name: '메모.md', text: '규칙 밖' }, { name: 'desktop.ini', text: '' }] },
+        { name: '영상제작이미지', files: [{ name: 'EP03-난중일기_시안-수정.zip', size: 10 }, { name: 'EP03-난중일기_필요이미지목록.md', text: '# 옛 사본' }, { name: 'desktop.ini' }], folders: [
+          { name: '01_컷별_원본', files: [{ name: '01_covered_diary.png' }, { name: 'desktop.ini' }] },
+          { name: '애니메이션 레이어', folders: [{ name: '01컷', files: [{ name: '01-배경.png' }] }, { name: '02컷', files: [{ name: '02-배경.png' }, { name: '02-말랑이A.png' }, { name: '02-말랑이Z.png' }] }] }] }] },
+    { name: 'EP02-구봉광산', files: [{ name: '말랑이스토리_구봉광산_대본초안.md', text: '대본' }, { name: '말랑이스토리_구봉광산_스토리보드.pdf', size: 5 }],
+      folders: [{ name: '소통', files: [{ name: '00_루미_소통-안내.md', text: '안내' }] }, { name: '영상제작이미지', folders: [{ name: '01_컷별_원본', files: [{ name: '00_black.png' }, { name: '01_office_receiver.png' }] }, { name: '애니메이션 레이어', files: [{ name: '03-배경.png' }], folders: [{ name: '05컷', files: [{ name: '05-배경.png' }] }] }] }] },
+    { name: '_아이디어' }] }] }] }] };
+}
+function longformEnv() {
+  const env = runtime(); const drive = fakeDrive(longformTree()); env.context.DriveApp = drive;
+  const call = (action, payload, token) => JSON.parse(env.context.doPost({ postData: { contents: JSON.stringify({ action, payload, ...(token !== undefined && { token }) }) } }).text);
+  const mal = drive.root.folders[0].folders[0].folders[0]; const ep3 = mal.folders[0];
+  return { env, drive, call, mal, ep3, talk: ep3.folders[0], layers: ep3.folders[1].folders[1] };
+}
+test('v2.25.0 롱폼 목록은 드라이브 EP 폴더와 「롱폼」 탭을 EP 번호로 합친다 — 한쪽만 있어도 나오고, 폴더는 경로로 한 번 찾아 저장한다', () => {
+  const { env, drive, call, mal } = longformEnv();
+  assert.equal(call('longformSave', { ep: 1, title: '소리가 하루 동안 사라진다면', stage: '공개', publishAt: '2026-11-28 08:00', videoLink: 'https://youtu.be/abcdefghijk' }).ok, true);
+  const list = call('longforms', {}).data;
+  assert.equal(list.driveError, ''); assert.deepEqual(list.episodes.map(item => item.ep), [3, 2, 1], 'EP 큰 순서 · 「_아이디어」 폴더는 빼요');
+  const [ep3, ep2, ep1] = list.episodes;
+  assert.equal(ep1.drive, null); assert.equal(ep1.sheet.stage, '공개'); assert.equal(ep1.sheet.publishAt, '2026-11-28 08:00');
+  assert.equal(ep3.sheet, null); assert.equal(ep3.drive.name, 'EP03-난중일기'); assert.equal(ep3.drive.topic, '난중일기');
+  assert.deepEqual(ep3.drive.sotong.last, { no: 5, from: '루미', at: '2026-12-01 16:33' }); assert.equal(ep3.drive.sotong.waiting, '조이'); assert.equal(ep3.drive.sotong.count, 4);
+  assert.deepEqual(ep3.drive.images, { originals: [1, 3], layers: [3, 5] }, '목록 기준: 원본 3컷 중 1 · 레이어 5장 중 3');
+  assert.deepEqual(ep2.drive.images, { originals: [2, 0], layers: [2, 0] }, '목록이 없으면 장수만 (바로 아래 레이어도 세요)');
+  assert.equal(env.props.get('LONGFORM_DRIVE_FOLDER'), mal.id, '찾은 폴더 ID를 저장해요');
+  const roots = drive.reads.roots; call('longforms', {}); assert.equal(drive.reads.roots, roots, '다음부터는 저장한 ID로 바로 가요');
+});
+test('v2.25.0 소통은 번호 순서 · 보낸 쪽 · 자리 · 고친 표시로 오고, 규칙 밖 md는 따로 · desktop.ini는 빼며, 글은 고친 시각까지 같으면 다시 읽지 않는다', () => {
+  const { drive, call, talk } = longformEnv();
+  const data = call('sotong', { ep: 3 }).data;
+  assert.deepEqual(data.messages.map(m => [m.no, m.from, m.side, m.topic]), [[0, '루미', 'left', '소통 안내'], [2, 'HIKARY', 'right', 'EP03 수정 답변'], [4, '조이', 'right', 'EP03 편지레이어 반영답변'], [5, '루미', 'left', 'EP03 레이어 A묶음 요청']]);
+  assert.deepEqual(data.others, ['메모.md']); assert.equal(data.waiting, '조이');
+  assert.equal(data.messages[2].edited, '2026-12-01 16:40', '만든 뒤 2분 넘게 지나 고친 글'); assert.equal(data.messages[0].edited, '');
+  assert.match(data.messages[1].text, /반영했어요/); assert.match(data.messages[0].url, /^https:\/\/drive\.google\.com\/file\/d\//);
+  assert.equal(data.messages[0].handle, undefined, '드라이브 객체는 보내지 않아요');
+  const blobs = drive.reads.blobs; call('sotong', { ep: 3 }); assert.equal(drive.reads.blobs, blobs, '두 번째는 캐시');
+  const file = talk.files.find(f => f.name.startsWith('02_')); file.updated = at('17:00'); file.text = '고친 글';
+  assert.match(call('sotong', { ep: 3 }).data.messages[1].text, /고친 글/); assert.equal(drive.reads.blobs, blobs + 1, '고친 파일 하나만 다시 읽어요');
+  talk.files.push(drive.folder({ name: 'x', files: [{ name: '06_조이_EP03-A묶음-답변.md', text: '올렸어요', created: at('18:00') }] }).files[0]);
+  assert.equal(call('sotong', { ep: 3 }).data.waiting, '루미', '조이가 마지막이면 루미 차례');
+});
+test('v2.25.0 차례: 루미 → 조이, 조이·HIKARY → 루미, 모르는 보낸 쪽 → 없음 · GPT·챗GPT도 조이 (HIKARY님: "지피티 이름을 조이로 했어")', () => {
+  const c = longformEnv().env.context;
+  assert.equal(c.sotongWaiting_({ from: '루미' }), '조이'); assert.equal(c.sotongWaiting_({ from: '조이' }), '루미'); assert.equal(c.sotongWaiting_({ from: 'HIKARY' }), '루미');
+  assert.equal(c.sotongWaiting_({ from: '기획팀' }), ''); assert.equal(c.sotongWaiting_(undefined), '');
+  for (const name of ['조이', 'ChatGPT', 'gpt', '챗GPT', 'GPT', '지피티']) assert.equal(c.sotongFrom_(name), '조이', name);
+  assert.equal(c.sotongFrom_('hikary'), 'HIKARY'); assert.equal(c.sotongFrom_('루미'), '루미');
+});
+test('v2.25.0 편 페이지: 문서는 종류마다 가장 높은 판(옛 판은 older), 그림은 필요이미지목록과 맞춰 컷마다 세고, 목록 밖 레이어를 알린다', () => {
+  const { call } = longformEnv();
+  const page = call('longform', { ep: 3 }).data;
+  assert.deepEqual(page.drive.docs.map(d => [d.kind, d.version, d.md, d.older]), [['대본', 2, true, ['EP03-난중일기_대본.md']], ['스토리보드', 2, true, []], ['이미지 스토리보드', 1, false, []], ['필요이미지목록', 2, true, []]]);
+  const img = page.drive.images; assert.equal(img.list, 'EP03-난중일기_필요이미지목록_v2.md', '편 폴더의 목록이 먼저');
+  assert.deepEqual(img.cuts.map(c => [c.no, c.original, c.layers]), [['01', true, [1, 2]], ['02', false, [2, 3]], ['03', false, [0, 0]]]);
+  assert.match(img.cuts[1].folderUrl, /drive\/folders\//); assert.equal(img.cuts[2].folderUrl, '');
+  assert.deepEqual(img.outside, ['02-말랑이Z.png']);
+  assert.deepEqual(page.drive.files.map(f => [f.name, f.kind]), [['EP03-난중일기_시안-수정.zip', 'ZIP'], ['EP03-난중일기_필요이미지목록.md', '글']], 'desktop.ini · 위 문서는 빼요');
+  assert.deepEqual(call('longform', { ep: 2 }).data.drive.docs.map(d => d.kind), ['대본', '이미지 스토리보드']);
+  assert.equal(call('longform', { ep: 7 }).ok, false);
+});
+test('v2.25.0 레이어 컷 폴더는 20개씩 묶어 한 번에 찾고, 10분 캐시로 다시 열 때는 드라이브를 덜 불러요', () => {
+  const { drive, call, layers } = longformEnv();
+  for (let i = 10; i < 33; i++) layers.folders.push(drive.folder({ name: `${i}컷` }));
+  call('longform', { ep: 3 }); assert.equal(drive.reads.searches, 2, '25폴더 → 검색 2번');
+  call('longform', { ep: 3 }); assert.equal(drive.reads.searches, 2, '캐시');
+  call('longform', { ep: 3, refresh: true }); assert.equal(drive.reads.searches, 4, '⟳는 새로 읽어요');
+});
+test('v2.25.0 웹이 보내는 것은 EP 번호와 그 편 md 이름뿐 — 다른 모양·없는 이름·하위 폴더 파일은 거절한다', () => {
+  const { call } = longformEnv();
+  for (const ep of ['3', -1, 0, 1000, 2.5, '../x', '1AbCdEfG']) for (const action of ['sotong', 'longform', 'longformDoc']) assert.match(call(action, { ep, file: 'a.md' }).error, /EP 번호/, `${action} ${ep}`);
+  assert.match(call('longformDoc', { ep: 3, file: 'EP03-난중일기_대본_v2.md' }).data.text, /대본 v2/);
+  for (const file of ['../말랑이스토리_챗GPT_지침서.md', '01_covered_diary.png', '00_루미_소통-안내.md', 'EP03-난중일기_필요이미지목록.md', 'x'.repeat(201) + '.md', 7]) assert.equal(call('longformDoc', { ep: 3, file }).ok, false, String(file));
+  assert.equal(call('sotong', { ep: 3 }, null).auth, true, '로그인 없이는 못 봐요'); assert.equal(call('longforms', {}, null).auth, true);
+});
+test('v2.25.0 폴더를 못 찾거나 권한이 없으면 알기 쉽게 — 목록은 시트 줄만이라도 보여 주고, 같은 EP 폴더가 둘이면 알린다', () => {
+  const { env, drive, call } = longformEnv();
+  call('longformSave', { ep: 1, title: '소리' });
+  drive.root.folders[0].name = '[옮김]';
+  const list = call('longforms', {}).data; assert.match(list.driveError, /말랑이스토리 폴더를 못 찾았어요/); assert.deepEqual(list.episodes.map(item => item.ep), [1]);
+  assert.match(call('sotong', { ep: 3 }).error, /LONGFORM_DRIVE_FOLDER/);
+  env.props.set('LONGFORM_DRIVE_FOLDER', 'gone'); assert.match(call('sotong', { ep: 3 }).error, /폴더를 열지 못했어요/);
+  env.context.DriveApp = { getRootFolder() { throw new Error('Exception: You do not have permission'); } }; env.props.set('LONGFORM_DRIVE_FOLDER', '');
+  assert.match(call('longforms', {}).data.driveError, /checkLongformDrive/, '권한이 없을 때');
+  const twin = longformEnv(); twin.mal.folders.push(twin.drive.folder({ name: 'EP3-다른이름' }));
+  assert.match(twin.call('sotong', { ep: 3 }).error, /EP3 폴더가 둘/);
+});
+test('v2.25.0 longformSave: 처음 저장할 때 「롱폼」 탭을 만들고, 보낸 칸만 바꾸며, 단계·공개일·링크·썸네일 모양과 revision을 지킨다', () => {
+  const { env, call } = longformEnv();
+  assert.equal(call('longforms', {}).ok, true); assert.equal(env.tabs.has('롱폼'), false, '읽기만으로는 탭을 만들지 않아요');
+  const first = call('longformSave', { ep: 3, title: '난중일기가 도둑맞은 날', stage: '그림' }).data.episode;
+  assert.deepEqual(env.tabs.get('롱폼').rows[0], ['EP', '제목', '주제', '단계', '공개일', '본편 링크', '쇼츠 링크', '썸네일', '메모', '고친 때']);
+  assert.equal(first.stage, '그림'); assert.match(first.updatedAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  const second = call('longformSave', { ep: 3, memo: '=SUM(1)', revision: first.revision }).data.episode;
+  assert.equal(second.title, '난중일기가 도둑맞은 날', '안 보낸 칸은 그대로'); assert.equal(second.memo, '=SUM(1)'); assert.equal(env.tabs.get('롱폼').rows.length, 2);
+  assert.match(call('longformSave', { ep: 3, memo: '늦은 저장', revision: first.revision }).error, /다른 곳에서 이 편이 바뀌었어요/);
+  for (const [payload, error] of [[{ ep: 3, stage: '편집' }, /단계는/], [{ ep: 3, publishAt: '12월 5일' }, /공개일은/], [{ ep: 3, videoLink: 'https://vimeo.com/1' }, /유튜브 주소/],
+    [{ ep: 3, thumbUrl: 'https://example.com/a.png' }, /Cloudinary/], [{ ep: 3 }, /바꿀 칸/], [{ ep: '3', title: 'x' }, /EP 번호/]]) assert.match(call('longformSave', payload).error, error, JSON.stringify(payload));
+  env.props.set('LOGIN_ID', 'hikary'); env.props.set('LOGIN_PASSWORD', 'pass-word-123');
+  const token = call('login', { id: 'hikary', password: 'pass-word-123' }, null).data.token;
+  assert.equal(call('longformSave', { ep: 3, stage: '대본 컨펌' }, token).data.episode.stage, '대본 컨펌', '로그인한 웹도 저장할 수 있어요 (2단계 ①②)');
+  assert.equal(call('longformSave', { ep: 3, stage: '녹화' }, null).auth, true);
+});
+test('v2.25.0 2단계 웹 저장: 공개일은 날짜만 넣거나 빈 값으로 지울 수 있고, 보낸 칸 말고는 그대로', () => {
+  const { call } = longformEnv();
+  const first = call('longformSave', { ep: 3, stage: '그림', publishAt: '2026-12-05 08:00', memo: '루미 메모' }).data.episode;
+  const dateOnly = call('longformSave', { ep: 3, publishAt: '2026-12-06', revision: first.revision }).data.episode;
+  assert.equal(dateOnly.publishAt, '2026-12-06'); assert.equal(dateOnly.memo, '루미 메모');
+  const cleared = call('longformSave', { ep: 3, publishAt: '', videoLink: 'https://youtu.be/abcdefghijk', revision: dateOnly.revision }).data.episode;
+  assert.equal(cleared.publishAt, ''); assert.equal(cleared.videoLink, 'https://youtu.be/abcdefghijk'); assert.equal(cleared.stage, '그림'); assert.equal(cleared.memo, '루미 메모');
 });

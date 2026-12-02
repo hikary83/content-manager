@@ -228,13 +228,13 @@
   async function refreshQuietly() {
     if (refreshing || busy || !loadedAt || Date.now() - loadedAt < 30000 || !HikaryApi.hasSession() || !$('loginView').hidden || document.querySelector('dialog[open]')) return;
     refreshing = true;
-    try { await Promise.all([load(), loadRequests(), loadStudies(), view === 'dashboard' ? loadReport() : null, view === 'dashboard' ? HikaryApi.request('status').then(useStatus) : null]); } catch {} finally { refreshing = false; }
+    try { await Promise.all([load(), loadRequests(), loadStudies(), loadLongforms(), view === 'dashboard' ? loadReport() : null, view === 'dashboard' ? HikaryApi.request('status').then(useStatus) : null]); } catch {} finally { refreshing = false; }
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void refreshQuietly(); });
   window.addEventListener('focus', () => void refreshQuietly());
   const openRequests = () => requests.filter(item => item.status !== '완료');
   function render() {
-    renderList(); renderDashboard(); renderCalendar(); renderStudies();
+    renderList(); renderDashboard(); renderCalendar(); renderStudies(); renderLong();
     const waiting = requests.filter(item => item.status === '대기').length;
     $('requestCount').hidden = !waiting; $('requestCount').textContent = waiting;
   }
@@ -320,7 +320,12 @@
   }
   function setFilter(next) { filter = next; listPage = 0; for (const node of $('filters').children) node.classList.toggle('on', node.dataset.filter === next); renderList(); }
   for (const node of $('filters').children) node.onclick = () => setFilter(node.dataset.filter);
-  $('search').oninput = () => { if (view !== 'content') go('content'); if (mode !== 'list') setMode('list'); listPage = 0; renderList(); };
+  // v3.12.0: the one search box searches the tab on screen (숏폼 or 롱폼); from an episode page it goes back to the 롱폼 list.
+  $('search').oninput = () => {
+    if (view !== 'content') go('content');
+    if (ctab === 'long') { longPage = 0; renderLong(); return; }
+    if (mode !== 'list') setMode('list'); listPage = 0; renderList();
+  };
   $('refresh').onclick = () => void task(async () => { await load(); await loadRequests(); await loadReport(); notice(`${rows.length}건을 불러왔어요.`); });
 
   // ── v3.1.0 캘린더 (주간 · 월간): posted and scheduled places by day. An empty day's 「＋」 opens 「게시」 for that day at POST_TIME.
@@ -345,11 +350,20 @@
       if (!byDay.has(id)) byDay.set(id, { row, day, time, keys: [] });
       const event = byDay.get(id); event.keys.push(key); if (time && (!event.time || time < event.time)) event.time = time;
     }
-    return [...byDay.values()].map(event => ({ ...event, state: event.keys.some(key => event.row[key + 'Status'] === '예약됨') ? 'sched' : event.keys.some(key => event.row[key + 'Status'] === '오류') ? 'err' : 'done' }))
-      .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+    const shorts = [...byDay.values()].map(event => ({ ...event, state: event.keys.some(key => event.row[key + 'Status'] === '예약됨') ? 'sched' : event.keys.some(key => event.row[key + 'Status'] === '오류') ? 'err' : 'done' }));
+    // v3.12.0: 롱폼 공개일 from the ledger tab 「롱폼」 — a purple card (dashed until 예약). 「＋ 비어 있음」 and Buffer's slots count shorts only.
+    const longs = longforms.filter(item => item.sheet?.publishAt).map(item => ({ long: item, day: item.sheet.publishAt.slice(0, 10), time: item.sheet.publishAt.slice(11, 16), keys: [],
+      state: item.sheet.stage === '공개' ? 'done' : item.sheet.stage === '예약' ? 'sched' : 'plan' }));
+    return [...shorts, ...longs].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
   }
   const eventsOn = (list, day) => list.filter(event => event.day === day);
+  const shortsOn = (list, day) => eventsOn(list, day).filter(event => !event.long);
   function eventCard(event) {
+    if (event.long) {
+      const card = button('', () => { location.hash = `#longform/${event.long.ep}`; }, `ev long ${event.state}`);
+      const top = element('span', 'ev-top'); top.append(longThumb(event.long), element('b', '', `${epName(event.long.ep)} ${longTitle(event.long)}`));
+      card.append(element('span', 't', `${event.time || '—'} · 롱폼 ${event.state === 'done' ? '공개' : event.state === 'sched' ? '예약' : event.long.sheet.stage || '공개 예정'}`), top); return card;
+    }
     const card = button('', () => openDetail(event.row), `ev ${event.state}`);
     const top = element('span', 'ev-top'); top.append(thumb(event.row), element('b', '', label(event.row)));
     const marks = element('span', 'pfs'); for (const key of event.keys) marks.append(placeIcon(event.row, key, PLATFORMS.find(([name]) => name === key)[1]));
@@ -368,7 +382,7 @@
       const column = element('div', `day${day < today() ? ' past' : ''}${day === today() ? ' today' : ''}`);
       const head = element('header'); head.append(element('span', '', name), element('b', '', String(date.getDate())));
       const body = element('div', 'day-body'); body.append(...items.map(eventCard));
-      if (!items.length && day >= today()) body.append(button('＋ 비어 있음', () => openPick(day), 'add'));
+      if (!shortsOn(list, day).length && day >= today()) body.append(button('＋ 비어 있음', () => openPick(day), 'add'));
       column.append(head, body); return column;
     }));
   }
@@ -382,9 +396,9 @@
       const cell = button('', () => { selectedDay = day; renderCalendar(); }, `cell${inMonth ? '' : ' out'}${day < today() ? ' past' : ''}${day === today() ? ' today' : ''}${day === selectedDay ? ' sel' : ''}`);
       cell.append(element('span', 'd', date.getDate() === 1 ? `${date.getMonth() + 1}.1` : String(date.getDate())));
       const items = eventsOn(list, day);
-      for (const event of items.slice(0, 3)) { const mini = element('span', `mini ${event.state}`); mini.append(thumb(event.row), element('span', '', event.row.inpockNo ? `No.${event.row.inpockNo}` : event.row.productName), element('i')); cell.append(mini); }
+      for (const event of items.slice(0, 3)) { const mini = element('span', `mini ${event.long ? 'long ' : ''}${event.state}`); mini.append(event.long ? longThumb(event.long) : thumb(event.row), element('span', '', event.long ? epName(event.long.ep) : event.row.inpockNo ? `No.${event.row.inpockNo}` : event.row.productName), element('i')); cell.append(mini); }
       if (items.length > 3) cell.append(element('span', 'more', `+${items.length - 3}`));
-      if (!items.length && inMonth && day >= today()) cell.append(element('span', 'plus', '＋'));
+      if (!shortsOn(list, day).length && inMonth && day >= today()) cell.append(element('span', 'plus', '＋'));
       cells.push(cell);
     }
     $('monthGrid').replaceChildren(...cells);
@@ -393,8 +407,8 @@
     const dayCard = element('section', 'card'); const title = element('h2', '', `${date.getMonth() + 1}월 ${date.getDate()}일 (${DOW[date.getDay()]})`);
     if (selectedDay === today()) title.append(element('small', '', '오늘'));
     dayCard.append(title, ...items.map(eventCard));
-    if (!items.length) {
-      dayCard.append(emptyBox('이날은 비어 있어요'));
+    if (!shortsOn(list, selectedDay).length) {
+      if (!items.length) dayCard.append(emptyBox('이날은 비어 있어요'));
       if (selectedDay >= today()) { const add = button('＋ 이날 게시하기', () => openPick(selectedDay), 'btn sm primary'); add.style.width = '100%'; dayCard.append(add); }
     }
     const month = dayKey(first).slice(0, 7); const inMonth = list.filter(event => event.day.startsWith(month));
@@ -588,6 +602,8 @@
     const again = studies.filter(item => item.status === '검토요청' && item.result).length;
     if (studyCount('검토요청')) add(`스터디 검토 요청 ${studyCount('검토요청')}개${again ? ` (다시 요청 ${again})` : ''} — Claude에서 「스터디 확인해줘」`, button('보기', () => { go('study'); setStudyFilter('검토요청'); }));
     if (studyCount('검토완료')) add(`스터디 결정 대기 ${studyCount('검토완료')}개 — Claude에서 「스터디 S○ 얘기하자」`, button('보기', () => { go('study'); setStudyFilter('검토완료'); }));
+    // v3.12.0: 말랑이 스토리 — 조이 (or HIKARY님) wrote last in an episode's 소통 folder, so Lumi should look. The web cannot wake Claude.
+    for (const item of longforms.filter(one => one.drive?.sotong?.waiting === '루미')) add(`${epName(item.ep)} 소통 — 루미 확인 기다리는 중 · Claude에서 「드라이브 봐줘」`, button('보기', () => { location.hash = `#longform/${item.ep}`; }));
     if (!items.length) items.push(element('div', 'trow ok-line', '할 일이 없어요'));
     return items;
   }
@@ -1272,16 +1288,370 @@
     draft = null; renaming = ''; applySettings(saved); renderSettings(); toast('설정을 저장했어요 · 요청 창과 「게시」에 바로 반영돼요');
   });
 
+  // ── v3.12.0 (server 2.25.0) 롱폼 — 말랑이 스토리 (HIKARY님: "콘텐츠 메뉴에 탭으로 숏폼 / 롱폼 나누고 숏폼은 현상태 유지 롱폼은
+  // 말랑이스토리 관리하는거 두고 클릭하면 소통이나 소재나 그런걸 관리하는 페이지" · "의견대로 하고", 2026-12-01). Read only for now.
+  // A list row = one EP: the ledger tab 「롱폼」 (단계 · 공개일 · links) joined with the owner's Drive folder (소통 · 소재) by the EP number.
+  // A row opens the episode's page #longform/3 (/files · /info): a page, not a window, so a phone's back goes to the list and a long
+  // conversation scrolls with the page. The 소통 messages are md written by Lumi and 조이 (ChatGPT) — md.js puts them in as text, never as HTML.
+  let ctab = 'short';
+  try { if (localStorage.getItem('hikary-content-tab') === 'long') ctab = 'long'; } catch {} // remembered per browser, like 목록 · 캘린더
+  let longforms = [], longDriveError = '', longCheckedAt = '', longCall = 0, longFilter = '전체', longPage = 0;
+  const OWNER_STAGES = ['대본 컨펌', '완성 컨펌'];
+  const stageClass = stage => !stage ? '' : OWNER_STAGES.includes(stage) ? 'owner' : stage === '예약' ? 'sched' : stage === '공개' ? 'done' : stage === '기획' ? 'idea' : 'work';
+  const epName = ep => `EP${String(ep).padStart(2, '0')}`;
+  const longTitle = item => item.sheet?.title || item.drive?.topic || epName(item.ep);
+  const longTopic = item => item.drive?.topic || item.sheet?.topic || '';
+  // 보낸 쪽 루미 · 조이 · HIKARY — 조이 is the owner's ChatGPT (HIKARY님: "지피티 이름을 조이로 했어", 2026-12-01; the server reads GPT as 조이).
+  const WHO = { 조이: '조이', 루미: '루미', HIKARY: 'HIKARY' };
+  const seenTalk = () => { try { return JSON.parse(localStorage.getItem('hikary-sotong-seen') || '{}') || {}; } catch { return {}; } };
+  const markSeen = (ep, no) => { try { const seen = seenTalk(); if ((seen[ep] ?? -1) < no) { seen[ep] = no; localStorage.setItem('hikary-sotong-seen', JSON.stringify(seen)); } } catch {} };
+  const unseen = item => { const last = item.drive?.sotong?.last; return !!last && (seenTalk()[item.ep] ?? -1) < last.no; };
+  // YouTube's own picture of a published video when the ledger has no thumbnail (11-30 설계): i.ytimg.com, nothing stored.
+  const youtubeId = url => (/(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed)\/)([\w-]{11})/.exec(url || '') || [])[1] || '';
+  function longThumb(item, big = false) {
+    const cover = coverUrl(item.sheet?.thumbUrl); const yt = youtubeId(item.sheet?.videoLink);
+    const src = cover ? coverAt(cover, big ? 'w_960,q_auto,f_auto' : 'w_240,q_auto,f_auto') : yt ? `https://i.ytimg.com/vi/${yt}/${big ? 'hqdefault' : 'mqdefault'}.jpg` : '';
+    if (!src) return element('span', 'thumb', epName(item.ep));
+    const img = element('img', 'thumb'); img.src = src; img.alt = ''; img.loading = 'lazy'; return img;
+  }
+  const dayName = at => { const date = new Date(at.slice(0, 10) + 'T00:00'); return isNaN(date) ? '' : DOW[date.getDay()]; };
+  const publishText = at => at ? `${at.slice(5, 10)}(${dayName(at)})${at.length > 10 ? ' ' + at.slice(11, 16) : ''}` : '';
+  function dday(at) { if (!at) return ''; const days = Math.round((new Date(at.slice(0, 10) + 'T00:00') - new Date(today() + 'T00:00')) / 864e5); return days > 0 ? `D-${days}` : days === 0 ? 'D-day' : ''; }
+  function stageChip(stage) { return stage ? element('span', `stage ${stageClass(stage)}`, stage) : element('span', 'dim', '—'); }
+  // The turn line (list · page · 할 일): Lumi wrote last → 조이's answer, 조이 or HIKARY wrote last → Lumi's look.
+  function talkLine(sotong, short = false) {
+    const box = element('span', 'talk');
+    if (!sotong) { box.append(element('span', 'dim', '드라이브 폴더 없음')); return box; }
+    const last = sotong.last; const no = last ? String(last.no).padStart(2, '0') : '';
+    if (sotong.waiting) { box.append(element('i', `sdot ${sotong.waiting === '루미' ? 'or' : 'gr'}`), element('b', '', sotong.waiting === '루미' ? '루미 차례' : '조이 차례'), document.createTextNode(` · ${no}`)); if (!short && last) box.append(element('small', '', `${shortDate(last.at)}부터`)); }
+    else box.append(element('span', 'dim', last ? `글 ${sotong.count}개 · ${shortDate(last.at.slice(0, 10))}` : '아직 글 없음'));
+    return box;
+  }
+  function progress(label, [have, total], url = '') {
+    const row = element('div', 'pb'); const name = url ? link(label, url, 'pl') : element('span', 'pl', label);
+    if (!total) { row.append(name, element('em', 'pn', `${have}장${label === '레이어' ? ' (목록 없음)' : ''}`)); row.classList.add('plain'); return row; }
+    const track = element('span', 'track'); const fill = element('i'); fill.style.width = `${Math.min(100, Math.round(have / total * 100))}%`; track.append(fill);
+    row.append(name, track, element('em', 'pn', `${have}/${total}`)); return row;
+  }
+  async function loadLongforms(refresh = false) {
+    const call = ++longCall; const data = await HikaryApi.request('longforms', refresh ? { refresh: true } : {}); if (call !== longCall) return;
+    longforms = data.episodes || []; longDriveError = data.driveError || ''; longCheckedAt = data.checkedAt || '';
+    renderLong(); renderDashboard(); renderCalendar();
+  }
+  const LONG_FILTERS = {
+    전체: () => true, '루미 차례': item => item.drive?.sotong?.waiting === '루미', '조이 차례': item => item.drive?.sotong?.waiting === '조이',
+    '만드는 중': item => !['예약', '공개'].includes(item.sheet?.stage || ''), 공개: item => item.sheet?.stage === '공개'
+  };
+  function setCtab(next) {
+    ctab = next === 'long' ? 'long' : 'short'; try { localStorage.setItem('hikary-content-tab', ctab); } catch {}
+    for (const node of $('contentTabs').children) { node.classList.toggle('on', node.dataset.ctab === ctab); node.setAttribute('aria-selected', node.dataset.ctab === ctab); }
+    $('shortBox').hidden = ctab !== 'short'; $('shortTools').hidden = ctab !== 'short'; $('longBox').hidden = ctab !== 'long';
+    $('search').placeholder = ctab === 'long' ? '롱폼 검색 (EP·제목·주제·메모)' : '콘텐츠 검색 (상품명·카테고리·No.)';
+    if (ctab === 'long') renderLong();
+  }
+  for (const node of $('contentTabs').children) node.onclick = () => setCtab(node.dataset.ctab);
+  function renderLong() {
+    const owed = longforms.filter(LONG_FILTERS['루미 차례']).length;
+    $('longCount').textContent = longforms.length ? ` ${longforms.length}` : ''; $('longDot').hidden = !owed;
+    if ($('longBox').hidden) return;
+    const query = $('search').value.trim().toLowerCase();
+    for (const node of $('longFilters').children) node.querySelector('b').textContent = longforms.filter(LONG_FILTERS[node.dataset.filter]).length;
+    $('longAt').textContent = longCheckedAt ? `드라이브 ${longCheckedAt.slice(11)} 확인` : '';
+    $('longError').hidden = !longDriveError; $('longError').textContent = longDriveError;
+    const shown = longforms.filter(item => LONG_FILTERS[longFilter](item) && `${epName(item.ep)} ep${item.ep} ${item.ep} ${longTitle(item)} ${longTopic(item)} ${item.sheet?.memo || ''}`.toLowerCase().includes(query));
+    const [page, at] = pageOf(shown, longPage, $('longFoot'), next => { longPage = next; renderLong(); toListTop($('longforms').parentElement); }); longPage = at;
+    $('longforms').replaceChildren(...page.map(longRow));
+    if (!shown.length) $('longforms').append(emptyBox(longforms.length ? '조건에 맞는 편이 없어요.' : '아직 편이 없어요.', longforms.length ? '검색어나 보기를 바꿔 보세요.' : '드라이브 「말랑이스토리」에 EP 폴더를 만들면 여기에 생겨요.'));
+  }
+  function longRow(item) {
+    const tr = element('div', 'tr row lf'); tr.onclick = event => { if (!event.target.closest('a,button')) location.hash = `#longform/${item.ep}`; };
+    const ep = element('div', 'lf-ep'); ep.append(element('b', '', epName(item.ep))); if (unseen(item)) ep.append(Object.assign(element('i', 'sdot gr'), { title: '새 글' }));
+    const box = element('div', 'item'); const text = element('div'); text.append(element('b', '', longTitle(item)), element('small', '', [longTopic(item), item.sheet ? '' : '운영대장 줄 없음'].filter(Boolean).join(' · ')));
+    box.append(longThumb(item), text);
+    const stuff = element('div', 'bars-mini');
+    if (item.drive) stuff.append(progress('원본', item.drive.images.originals), progress('레이어', item.drive.images.layers)); else stuff.append(element('span', 'dim', item.sheet ? '코드 그림 편' : '—'));
+    const when = element('div', 'when'); const at = item.sheet?.publishAt || '';
+    when.append(document.createTextNode(at ? publishText(at) : '—')); if (dday(at)) when.append(element('small', '', dday(at)));
+    tr.append(ep, box, element('div', 'lf-stage'), element('div', 'lf-talk'), stuff, when);
+    tr.children[2].append(stageChip(item.sheet?.stage)); tr.children[3].append(talkLine(item.drive?.sotong));
+    return tr;
+  }
+  function setLongFilter(next) { longFilter = next; longPage = 0; for (const node of $('longFilters').children) node.classList.toggle('on', node.dataset.filter === next); renderLong(); }
+  for (const node of $('longFilters').children) node.onclick = () => setLongFilter(node.dataset.filter);
+  $('longRefresh').onclick = () => void task(async () => { await loadLongforms(true); toast('드라이브를 다시 읽었어요.'); });
+
+  // ── the episode page
+  let ep = null; // { no, tab, page, talk, pageError, talkError, open: Set(message no), full: Set, docs: { name: { text|error|loading } } }
+  let epCall = 0;
+  const EP_TABS = ['talk', 'files', 'info'];
+  function openEp(no, tab) {
+    if (ep?.no !== no) ep = { no, tab, page: null, talk: null, pageError: '', talkError: '', open: null, full: new Set(), docs: {} };
+    ep.tab = EP_TABS.includes(tab) ? tab : 'talk';
+    renderEp(); scrollTo({ top: 0 });
+    if (!ep.page && !ep.loading) void loadEp(false);
+  }
+  async function loadEp(refresh) {
+    const call = ++epCall; const no = ep.no; ep.loading = true; renderEp();
+    const [page, talk] = await Promise.allSettled([HikaryApi.request('longform', { ep: no, ...(refresh && { refresh: true }) }), HikaryApi.request('sotong', { ep: no })]);
+    if (call !== epCall || ep?.no !== no) return;
+    ep.loading = false;
+    ep.page = page.status === 'fulfilled' ? page.value : null; ep.pageError = page.status === 'rejected' ? page.reason.message : '';
+    ep.talk = talk.status === 'fulfilled' ? talk.value : null; ep.talkError = talk.status === 'rejected' ? talk.reason.message : '';
+    if (ep.edit && ep.page) rebase(ep.edit, ep.page.sheet); // 2단계: an open 「고치기」 takes the new row into the cells not touched
+    if (ep.open && ep.talk) for (const message of ep.talk.messages.slice(-2)) ep.open.add(message.no); // a message that came since ↻ opens too
+    // The list's turn line follows what was just read.
+    const item = longforms.find(one => one.ep === no);
+    if (item?.drive && ep.talk) { const last = ep.talk.messages.at(-1); item.drive.sotong = { ...item.drive.sotong, count: ep.talk.messages.length, waiting: ep.talk.waiting, last: last ? { no: last.no, from: last.from, at: last.at } : null }; renderLong(); }
+    renderEp();
+    // The first look opens at the newest message (the conversation reads from the bottom, like a chat).
+    if (!refresh && ep.tab === 'talk' && ep.talk?.messages.length) $(`msg-${ep.talk.messages.at(-1).no}`)?.scrollIntoView({ block: 'start' });
+  }
+  $('epRefresh').onclick = () => { if (ep) void task(() => loadEp(true)); };
+  for (const node of $('epTabs').children) node.onclick = () => { if (!ep) return; ep.tab = node.dataset.eptab; history.replaceState(null, '', `#longform/${ep.no}${ep.tab === 'talk' ? '' : '/' + ep.tab}`); renderEp(); };
+  function renderEp() {
+    if (!ep) return;
+    const item = longforms.find(one => one.ep === ep.no) || { ep: ep.no, sheet: ep.page?.sheet || null, drive: null };
+    const sheet = ep.page?.sheet ?? item.sheet; const drive = ep.page?.drive; const topic = drive?.topic || item.drive?.topic || sheet?.topic || '';
+    $('epMeta').textContent = ['말랑이 스토리', epName(ep.no), topic].filter(Boolean).join(' · ');
+    $('epTitle').textContent = sheet?.title || topic || epName(ep.no);
+    const line = $('epLine'); line.replaceChildren(stageChip(sheet?.stage));
+    if (sheet?.publishAt) line.append(element('span', '', `공개 ${publishText(sheet.publishAt)}${dday(sheet.publishAt) ? ' · ' + dday(sheet.publishAt) : ''}`)); else line.append(element('span', 'dim', '공개일 —'));
+    if (drive?.checkedAt) line.append(element('span', 'dim', `드라이브 ${drive.checkedAt.slice(11)} 확인`));
+    const folder = drive?.folderUrl || item.drive?.folderUrl || ''; $('epDrive').hidden = !folder; if (folder) $('epDrive').href = folder;
+    for (const node of $('epTabs').children) {
+      const on = node.dataset.eptab === ep.tab; node.classList.toggle('on', on); node.setAttribute('aria-selected', on);
+      if (node.dataset.eptab === 'talk') { node.textContent = ep.talk ? `소통 ${ep.talk.messages.length}` : '소통'; if (ep.talk?.waiting === '루미') node.append(element('i', 'sdot or')); else if (ep.talk?.waiting === '조이') node.append(element('i', 'sdot gr')); }
+    }
+    $('epTalk').hidden = ep.tab !== 'talk'; $('epFiles').hidden = ep.tab !== 'files'; $('epInfo').hidden = ep.tab !== 'info';
+    if (ep.tab === 'talk') renderTalk(); else if (ep.tab === 'files') renderFiles(); else renderInfo(sheet, drive || item.drive);
+  }
+  const waitingBox = text => { const box = element('div', 'ep-wait'); box.append(element('span', 'spin'), element('span', '', text)); return box; };
+  // ── 소통
+  const firstHeading = (text, file) => { const base = file.replace(/\.md$/i, ''); return text.replace(/^\s*#\s+(.*)\n?/, (all, title) => title.trim().startsWith(base) ? '' : all); };
+  function renderTalk() {
+    const box = $('epTalk');
+    if (!ep.talk) { box.replaceChildren(ep.loading ? waitingBox('소통 폴더를 읽는 중…') : emptyBox(ep.talkError || '소통을 읽지 못했어요.', ep.talkError ? '' : '↻로 다시 읽어 보세요.')); return; }
+    const messages = ep.talk.messages;
+    if (!ep.open) ep.open = new Set(messages.slice(-2).map(m => m.no)); // the newest two open, older ones fold to a line
+    const byId = new Map(messages.map(m => [m.id, m]));
+    const legend = element('div', 'talk-legend'); for (const [cls, text] of [['rumi', '루미 (왼쪽)'], ['joy', '조이'], ['hk', 'HIKARY님 (오른쪽)']]) { const span = element('span'); span.append(element('i', `who ${cls}`), document.createTextNode(text)); legend.append(span); }
+    const list = element('div', 'talk-list');
+    const toggle = (no, open) => { if (open) ep.open.add(no); else ep.open.delete(no); renderTalk(); };
+    for (const message of messages) {
+      const cls = message.from === '루미' ? 'rumi' : message.from === '조이' ? 'joy' : message.from === 'HIKARY' ? 'hk' : 'etc';
+      const tag = element('span', `who-tag ${cls}`, WHO[message.from] || message.from); const no = String(message.no).padStart(2, '0');
+      const time = `${message.at.slice(5, 10) === today().slice(5) ? message.at.slice(11) : shortDate(message.at)}${message.edited ? ` · 고침 ${message.edited.slice(11)}` : ''}`;
+      if (!ep.open.has(message.no)) {
+        const fold = button('', () => toggle(message.no, true), `fold ${message.side}`); fold.id = `msg-${message.no}`;
+        fold.append(tag, element('b', '', no), element('span', 'ft', message.topic), element('span', 't', `${time} ▸`)); list.append(fold); continue;
+      }
+      const bubble = element('article', `msg ${message.side} ${cls}`); bubble.id = `msg-${message.no}`;
+      const head = element('div', 'mh'); head.append(tag, element('b', '', `${no} ${message.topic}`));
+      const right = element('span', 't', time); head.append(right);
+      const close = Object.assign(button('▴', () => toggle(message.no, false), 'mfold'), { title: '접기', ariaLabel: '접기' }); head.append(close);
+      const body = element('div', 'md');
+      if (message.tooLong) body.append(element('p', 'dim', '글이 너무 길어서 드라이브에서 열어 주세요.'));
+      else body.append(window.HIKARY_MD.render(window.HIKARY_MD.parse(firstHeading(message.text, message.file)), { link: (href, words) => jumpChip(href, words, byId, message) }));
+      bubble.append(head, body);
+      if (!message.tooLong && message.text.split('\n').length > 25 && !ep.full.has(message.no)) {
+        body.classList.add('clamp'); bubble.append(button('▾ 전체 보기', () => { ep.full.add(message.no); renderTalk(); }, 'more'));
+      }
+      const foot = element('div', 'mf'); foot.append(link('드라이브에서 열기 ↗', message.url, 'mlink')); bubble.append(foot);
+      list.append(bubble);
+    }
+    if (!messages.length) list.append(emptyBox('아직 주고받은 글이 없어요', '소통 폴더에 「01_루미_주제.md」처럼 올리면 여기에 보여요.'));
+    const nodes = [legend, list];
+    if (ep.talk.others.length) nodes.push(element('p', 'hint', `이름 규칙 밖 파일 ${ep.talk.others.length}개 — ${ep.talk.others.join(' · ')} (「번호_보낸쪽_주제.md」로 올리면 대화에 나와요)`));
+    nodes.push(statusBar(ep.talk));
+    box.replaceChildren(...nodes);
+    const last = messages.at(-1); if (last) { markSeen(ep.no, last.no); renderLong(); }
+  }
+  // A link to another message of this conversation becomes a chip that opens it here (↑ older · ↓ newer).
+  function jumpChip(href, words, byId, from) {
+    const id = (/\/file\/d\/([\w-]+)/.exec(href) || [])[1]; const target = id && byId.get(id); if (!target) return null;
+    const chip = button(`${target.no < from.no ? '↑' : '↓'} ${String(target.no).padStart(2, '0')} ${target.topic}`, () => {
+      ep.open.add(target.no); renderTalk(); $(`msg-${target.no}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 'jump'); chip.title = words; return chip;
+  }
+  function statusBar(talk) {
+    const bar = element('div', 'ep-status'); const last = talk.messages.at(-1); const s = element('div', 's'); const note = element('p');
+    const no = last ? String(last.no).padStart(2, '0') : ''; const since = last ? `${shortDate(last.at)}부터` : '';
+    if (!last) { s.append(element('span', '', '아직 주고받은 글이 없어요')); }
+    else if (talk.waiting === '조이') { s.append(element('i', 'sdot gr'), element('b', '', '조이 답변 기다리는 중')); note.textContent = `${no} 루미 · ${since} — 조이에게 「소통 ${no} 요청서 보고 처리해」`; }
+    else if (talk.waiting === '루미') { s.append(element('i', 'sdot or'), element('b', '', '루미 확인 기다리는 중')); note.textContent = `${no} ${WHO[last.from] || last.from} · ${since} — Claude에서 「드라이브 봐줘」라고 해 주세요`; }
+    else { s.append(element('span', '', `마지막 글: ${no} ${last.from} · ${shortDate(last.at)}`)); }
+    bar.append(s); if (note.textContent) bar.append(note); return bar;
+  }
+  // ── 소재
+  function renderFiles() {
+    const box = $('epFiles'); const drive = ep.page?.drive;
+    if (!drive) { box.replaceChildren(ep.loading ? waitingBox('드라이브를 읽는 중…') : emptyBox(ep.page?.driveError || ep.pageError || '이 편은 드라이브 폴더가 없어요.', ep.page && !ep.page.driveError ? '코드로 그린 편(EP01)처럼 드라이브를 쓰지 않은 편이에요.' : '')); return; }
+    const docs = element('section', 'ep-sec'); docs.append(element('h2', '', '문서'));
+    for (const doc of drive.docs) {
+      const row = element('div', 'doc'); const text = element('div', 'dt'); const name = element('b', '', doc.kind);
+      if (doc.version > 1) name.append(element('span', 'v', `v${doc.version}`));
+      text.append(name, element('small', '', [shortDate(doc.updated), doc.size ? bytesText(doc.size) : '', doc.older.length ? `${doc.older.map(n => `v${(/_v(\d+)\./.exec(n) || [0, 1])[1]}`).join('·')}도 있음` : ''].filter(Boolean).join(' · ')));
+      const acts = element('div', 'da'); const state = ep.docs[doc.name];
+      if (doc.md) acts.append(button(state && !state.closed ? '접기' : '보기', () => toggleDoc(doc), `btn sm${state && !state.closed ? '' : ' white'}`));
+      acts.append(Object.assign(link('↗', doc.url, 'ibtn'), { title: '드라이브에서 열기' }));
+      row.append(text, acts); docs.append(row);
+      if (state && !state.closed) {
+        const view = element('div', 'doc-view md');
+        if (state.loading) view.append(waitingBox('읽는 중…')); else if (state.error) view.append(element('p', 'dim', state.error));
+        else view.append(window.HIKARY_MD.render(window.HIKARY_MD.parse(state.text)));
+        docs.append(view);
+      }
+    }
+    if (!drive.docs.length) docs.append(element('p', 'hint', '대본 · 스토리보드 · 필요이미지목록이 아직 없어요.'));
+    const img = drive.images; const pics = element('section', 'ep-sec');
+    pics.append(element('h2', '', img.list ? `그림 — ${img.list.replace(/^.*?필요이미지목록/, '필요이미지목록').replace(/\.md$/i, '').replace('_v', ' v')} 기준` : '그림'));
+    const card = element('div', 'prog-card'); card.append(progress('컷 원본', img.originals, img.originalsUrl), progress('레이어', img.layers, img.layersUrl));
+    if (img.layers[1]) card.lastChild.querySelector('.pn').textContent += ` · ${Math.round(img.layers[0] / img.layers[1] * 100)}%`;
+    if (img.cuts.length) {
+      const grid = element('div', 'cuts');
+      for (const cut of img.cuts) {
+        const [have, total] = cut.layers; const cls = total ? (have >= total ? 'full' : have ? 'part' : '') : cut.original ? 'full' : '';
+        const cell = cut.folderUrl ? link('', cut.folderUrl, `cut ${cls}`) : element('span', `cut ${cls}`);
+        cell.append(element('b', '', cut.no), element('span', '', total ? `${have}/${total}` : cut.original ? '원본 ✓' : '원본'));
+        cell.title = `${cut.no}컷 · ${total ? `레이어 ${have}/${total}` : '원본 한 장'}${cut.original === null ? '' : cut.original ? ' · 원본 있음' : ' · 원본 아직'}`; grid.append(cell);
+      }
+      const legend = element('div', 'cut-legend'); for (const [cls, text] of [['full', '다 옴'], ['part', '오는 중'], ['', '아직']]) { const span = element('span'); span.append(element('i', `cut-i ${cls}`), document.createTextNode(text)); legend.append(span); }
+      legend.append(element('span', 'dim', '· 칸을 누르면 그 컷 폴더 ↗'));
+      card.append(grid, legend);
+    }
+    if (img.outside.length) { const out = element('p', 'hint warn', `목록 밖 레이어 ${img.outside.length}장 — 이름이 목록과 달라요: ${img.outside.slice(0, 8).join(' · ')}${img.outside.length > 8 ? ' …' : ''}`); card.append(out); }
+    pics.append(card);
+    const files = element('section', 'ep-sec'); files.append(element('h2', '', '그 밖의 파일'));
+    for (const file of drive.files) { const row = element('div', 'frow'); row.append(link(`${file.name} ↗`, file.url), element('span', 'dim', file.kind)); files.append(row); }
+    if (!drive.files.length) files.append(element('p', 'hint', '없어요.'));
+    box.replaceChildren(docs, pics, files);
+  }
+  function toggleDoc(doc) {
+    const state = ep.docs[doc.name];
+    if (state) { state.closed = !state.closed; renderFiles(); return; }
+    const no = ep.no; ep.docs[doc.name] = { loading: true }; renderFiles();
+    HikaryApi.request('longformDoc', { ep: no, file: doc.name })
+      .then(data => { if (ep?.no === no) { ep.docs[doc.name] = { text: data.text }; renderFiles(); } })
+      .catch(error => { if (ep?.no === no) { ep.docs[doc.name] = { error: error.message }; renderFiles(); } });
+  }
+  // ── 정보 — the ledger row 「롱폼」. 2단계 (HIKARY님 "의견대로 하고…" 2026-12-01 · "우선 확인해볼테니깐 개발팀 작업 진행해보자" 2026-12-02):
+  // ① 단계 — one tap on a chip saves it; ② 공개일 · 본편/쇼츠 링크 · 메모 — 「고치기」 opens fields, 「저장」 sends only what changed,
+  // with the row's revision. Only the cells touched since 「고치기」 go out, so a cell someone else (Lumi's register tool) changed
+  // meanwhile is never put back; when the server says the row changed elsewhere, the page reads it again by itself, takes the new
+  // values into the untouched cells, keeps the touched ones and asks to save again. A 단계 tap sends that one cell, no revision.
+  // The draft lives in ep.edit while this episode is the one open, so the list and back keep it; closing or reloading the page asks first.
+  const LONG_STAGES = ['기획', '대본', '그림', '대본 컨펌', '녹화', '완성 컨펌', '예약', '공개']; // = server LONGFORM_STAGES (tested)
+  const YOUTUBE_LINK = /^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\/[^\s]+$/i; // = server Longform.js (tested)
+  const epSheet = () => ep?.page?.sheet ?? longforms.find(one => one.ep === ep?.no)?.sheet ?? null;
+  const editOf = sheet => { const at = sheet?.publishAt || ''; return { date: at.slice(0, 10), time: at.slice(11, 16), videoLink: sheet?.videoLink || '', shortsLink: sheet?.shortsLink || '', memo: sheet?.memo || '' }; };
+  // fields → cells. A time without a date means no date.
+  const editCells = d => ({ publishAt: d.date ? `${d.date}${d.time ? ' ' + d.time : ''}` : '', videoLink: d.videoLink.trim(), shortsLink: d.shortsLink.trim(), memo: d.memo.trim() });
+  // { draft, base } → the cells touched since 「고치기」 that differ from the row now ({} when nothing to send).
+  function epChanges(edit, sheet) {
+    const now = editCells(edit.draft), base = editCells(edit.base);
+    return Object.fromEntries(Object.entries(now).filter(([key, value]) => value !== base[key] && value !== (sheet?.[key] || '')));
+  }
+  function rebase(edit, sheet) { const fresh = editOf(sheet); for (const key in fresh) if (edit.draft[key] === edit.base[key]) edit.draft[key] = fresh[key]; edit.base = fresh; }
+  const epDirty = () => !!ep?.edit && JSON.stringify(editCells(ep.edit.draft)) !== JSON.stringify(editCells(ep.edit.base));
+  window.addEventListener('beforeunload', event => { if (epDirty()) { event.preventDefault(); event.returnValue = ''; } });
+  async function saveEp(changes, checked) {
+    const no = ep.no; const sheet = epSheet();
+    const { episode } = await HikaryApi.request('longformSave', { ep: no, ...changes, ...(checked && sheet?.revision && { revision: sheet.revision }) });
+    const item = longforms.find(one => one.ep === no); if (item) item.sheet = episode;
+    if (ep?.no === no && ep.page) ep.page.sheet = episode;
+    renderLong(); renderDashboard(); renderCalendar();
+  }
+  function renderInfo(sheet, drive) {
+    const box = $('epInfo');
+    const kv = (rows, key, value) => { const row = element('div', 'kv2'); row.append(element('small', '', key)); const v = element('div', 'v'); if (value instanceof Node) v.append(value); else v.append(element('span', value ? '' : 'dim', value || '—')); row.append(v); rows.append(row); };
+    // ① 단계
+    const stages = element('section', 'ep-sec'); const head = element('div', 'sec-head'); head.append(element('h2', '', '단계'), element('small', 'dim', '누르면 바로 저장돼요'));
+    const pick = element('div', 'stage-pick'); pick.setAttribute('role', 'group'); pick.setAttribute('aria-label', '단계');
+    for (const stage of LONG_STAGES) {
+      const on = stage === sheet?.stage;
+      const chip = button(on ? `✓ ${stage}` : stage, () => { if (!on) void task(async () => { await saveEp({ stage }, false); renderEp(); toast(`${epName(ep.no)} 단계를 「${stage}」로 바꿨어요.`); }); }, `stage ${stageClass(stage)}${on ? ' on' : ''}`);
+      chip.setAttribute('aria-pressed', on); pick.append(chip);
+    }
+    stages.append(head, pick);
+    // ② 공개일 · 링크 · 메모
+    const facts = element('section', 'ep-sec'); const fhead = element('div', 'sec-head'); fhead.append(element('h2', '', '공개 · 링크 · 메모'));
+    if (ep.edit) facts.append(fhead, editForm());
+    else {
+      fhead.append(button('✎ 고치기', () => { ep.edit = { draft: editOf(sheet), base: editOf(sheet) }; renderEp(); }, 'btn sm white'));
+      const factRows = element('div', 'info');
+      kv(factRows, '공개일', sheet?.publishAt ? `${publishText(sheet.publishAt)}${dday(sheet.publishAt) ? ' · ' + dday(sheet.publishAt) : ''}` : '');
+      kv(factRows, '본편', https(sheet?.videoLink) ? link(`▶ ${sheet.videoLink.replace(/^https:\/\/(www\.)?/, '')}`, sheet.videoLink) : '');
+      kv(factRows, '쇼츠', https(sheet?.shortsLink) ? link(`▶ ${sheet.shortsLink.replace(/^https:\/\/(www\.)?/, '')}`, sheet.shortsLink) : '');
+      kv(factRows, '메모', sheet?.memo ? element('div', 'memo', sheet.memo) : '');
+      facts.append(fhead, factRows);
+    }
+    // the rest stays read only (썸네일: tools/register.mjs longform-thumb)
+    const more = element('section', 'ep-sec'); more.append(element('h2', '', '그 밖'));
+    const rows = element('div', 'info');
+    const thumbBox = element('div', 'ep-thumb'); const item = { ep: ep.no, sheet };
+    if (coverUrl(sheet?.thumbUrl) || youtubeId(sheet?.videoLink)) { thumbBox.append(longThumb(item, true)); if (coverUrl(sheet?.thumbUrl)) { const file = element('a', 'btn sm', '⤓ 원본'); file.href = coverAt(sheet.thumbUrl, `fl_attachment:${epName(ep.no)}_thumbnail`); file.download = ''; thumbBox.append(file); } }
+    kv(rows, '썸네일', thumbBox.childElementCount ? thumbBox : '');
+    kv(rows, '드라이브', drive?.folderUrl ? link(`${drive.name || epName(ep.no)} ↗`, drive.folderUrl) : '');
+    kv(rows, '최종본 폴더', drive?.name ? `D:\\01.개인자료\\@SNS Contents\\@@말랑이스토리\\${drive.name}` : '');
+    kv(rows, '고친 때', sheet?.updatedAt || '');
+    more.append(rows);
+    const nodes = [stages, facts, more];
+    if (!sheet) nodes.unshift(element('p', 'hint', `운영대장 「롱폼」 탭에 ${epName(ep.no)} 줄이 아직 없어요. 단계를 고르거나 「고치기」로 저장하면 줄이 생겨요.`));
+    box.replaceChildren(...nodes);
+  }
+  function editForm() {
+    const draft = ep.edit.draft; const form = element('form', 'ep-edit'); form.noValidate = true;
+    const field = (label, input, extra) => { const box = element('label', 'ef'); box.append(element('span', 'el', label), input); if (extra) box.append(extra); return box; };
+    const input = (type, value, props = {}) => Object.assign(element('input'), { type, value, autocomplete: 'off', ...props });
+    const date = input('date', draft.date, { ariaLabel: '공개 날짜' }); const time = input('time', draft.time, { step: 300, ariaLabel: '공개 시각' });
+    date.oninput = () => { draft.date = date.value; if (draft.date && !draft.time) time.value = draft.time = '08:00'; }; // 공개는 오전 8시 (CLAUDE.md §9)
+    time.oninput = () => { draft.time = time.value; };
+    const clear = button('공개일 지우기', () => { draft.date = draft.time = ''; date.value = time.value = ''; }, 'btn sm ef-clear');
+    const when = element('div', 'grid2 keep'); when.append(field('공개 날짜', date), field('시각', time));
+    const errors = {};
+    const url = (key, label, example) => {
+      const box = input('url', draft[key], { inputMode: 'url', spellcheck: false, placeholder: example }); const err = element('small', 'err');
+      const check = () => { const bad = !!box.value.trim() && !YOUTUBE_LINK.test(box.value.trim()); errors[key] = bad; err.textContent = bad ? '유튜브 주소만 넣을 수 있어요 (https://youtu.be/… · youtube.com/…)' : ''; box.classList.toggle('bad', bad); };
+      box.oninput = () => { draft[key] = box.value; check(); }; check(); return field(label, box, err);
+    };
+    const memo = Object.assign(element('textarea'), { value: draft.memo, rows: 3, maxLength: 2000, placeholder: '예: 세로 쇼츠도 같은 시각' }); memo.oninput = () => { draft.memo = memo.value; };
+    const acts = element('div', 'ef-acts');
+    const cancel = button('취소', () => { if (!epDirty() || confirm('고친 내용을 저장하지 않고 닫을까요?')) { ep.edit = null; renderEp(); } }, 'btn');
+    const save = Object.assign(element('button', 'btn primary', '저장'), { type: 'submit' }); acts.append(cancel, save);
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (Object.values(errors).some(Boolean)) { notice('본편 · 쇼츠 링크는 유튜브 주소만 받아요.', true); return; }
+      const changes = epChanges(ep.edit, epSheet());
+      if (!Object.keys(changes).length) { ep.edit = null; renderEp(); toast('바뀐 것이 없어요.'); return; }
+      void task(async () => {
+        try { await saveEp(changes, true); }
+        catch (error) {
+          if (!/다른 곳에서 이 편이 바뀌었어요/.test(error.message)) throw error;
+          await loadEp(true);
+          throw new Error('그사이 다른 곳에서 이 편이 바뀌어서 최신 내용을 다시 읽었어요. 내가 고친 칸은 그대로 두었으니 확인하고 다시 「저장」해 주세요.');
+        }
+        ep.edit = null; renderEp(); toast(`${epName(ep.no)} 정보를 저장했어요.`);
+      });
+    };
+    form.append(when, clear, url('videoLink', '본편 링크', 'https://youtu.be/…'), url('shortsLink', '쇼츠 링크', 'https://youtube.com/shorts/…'), field('메모', memo), acts);
+    return form;
+  }
+
   // ── frame: views by hash, ☰ (drawer on a phone, hide the menu on a wide screen), profile menu.
-  const VIEWS = ['dashboard', 'content', 'find', 'study', 'settings'];
+  const VIEWS = ['dashboard', 'content', 'find', 'study', 'settings', 'longform'];
   function go(next) {
-    view = VIEWS.includes(next) ? next : next === 'finder' ? 'find' : 'dashboard'; // #finder from v2 bookmarks
+    // v3.12.0: #longform = 콘텐츠 on the 롱폼 tab · #longform/3 (/files · /info) = that episode's page (the menu stays on 콘텐츠).
+    const epRoute = /^longform(?:\/(\d{1,3})(?:\/(talk|files|info))?)?$/.exec(next || '');
+    if (epRoute && !epRoute[1]) { setCtab('long'); next = 'content'; }
+    view = epRoute?.[1] ? 'longform' : VIEWS.includes(next) && next !== 'longform' ? next : next === 'finder' ? 'find' : 'dashboard'; // #finder from v2 bookmarks
     const moved = $(view + 'View').hidden; // the menu asked for is not the one on screen
     for (const name of VIEWS) $(name + 'View').hidden = name !== view;
     if (moved && !busy) notice('');
     if (moved) void refreshQuietly();
-    for (const node of document.querySelectorAll('[data-view]')) node.classList.toggle('on', node.dataset.view === view);
-    if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
+    for (const node of document.querySelectorAll('[data-view]')) node.classList.toggle('on', node.dataset.view === (view === 'longform' ? 'content' : view));
+    const hash = view === 'longform' ? `#longform/${Number(epRoute[1])}${epRoute[2] && epRoute[2] !== 'talk' ? '/' + epRoute[2] : ''}` : '#' + view;
+    if (location.hash !== hash) history.replaceState(null, '', hash);
+    if (view === 'longform') openEp(Number(epRoute[1]), epRoute[2] || 'talk');
     closeDrawer(); $('accountMenu').hidden = true; closeExample(); // v3.10.0: the profile menu's 「설정」 is a link inside it · v3.11.1: no example left playing behind
     if (view === 'find' && !busy && HikaryApi.hasSession()) HikaryApi.request('status').then(useStatus).catch(() => {}); // the hourly count frees up over time
     if (view === 'settings') { renderSettings(); if (HikaryApi.hasSession()) HikaryApi.request('status').then(useStatus).catch(() => {}); } // v3.10.0: the latest saved settings
@@ -1313,6 +1683,8 @@
     catch (error) { if (error.auth) return; $('connectionState').textContent = '서버 연결 실패'; throw error; }
     await load(); await loadRequests().catch(() => {}); await loadStudies().catch(() => {}); notice('');
     void loadReport(); // fills the Coupang cards when it comes back; the page does not wait for it
+    void loadLongforms().catch(() => {}); // v3.12.0: reads the Drive (10-minute cache on the server), so it comes after the rest
+    if (view === 'longform' && ep && !ep.page && !ep.loading) void loadEp(false); // an episode link opened before logging in
   }
   $('loginForm').onsubmit = event => {
     event.preventDefault();
@@ -1328,12 +1700,13 @@
     if (all && !confirm('휴대폰·다른 PC에 남은 로그인도 모두 끝낼까요?')) return;
     void task(async () => {
       try { await HikaryApi.logout(all); }
-      finally { rows = []; requests = []; studies = []; render(); showLogin(all ? '모든 기기에서 로그아웃했어요.' : '로그아웃했어요.', false); }
+      finally { rows = []; requests = []; studies = []; longforms = []; ep = null; render(); showLogin(all ? '모든 기기에서 로그아웃했어요.' : '로그아웃했어요.', false); }
     });
   }
   $('logoutHere').onclick = () => signOut(false);
   $('logoutAll').onclick = () => signOut(true);
 
+  setCtab(ctab);
   go(location.hash.slice(1));
   setMode(mode);
   if (HikaryApi.hasSession()) void task(start); else showLogin();

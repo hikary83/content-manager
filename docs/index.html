@@ -1,19 +1,19 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0f0f0f"><title>HIKARY 콘텐츠 관리</title><link rel="icon" type="image/png" href="assets/favicon.png?v=3.11.3"><link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=3.11.3"><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css"><link rel="stylesheet" href="css/app.css?v=3.11.3"></head>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0f0f0f"><title>HIKARY 콘텐츠 관리</title><link rel="icon" type="image/png" href="assets/favicon.png?v=3.12.0"><link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=3.12.0"><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css"><link rel="stylesheet" href="css/app.css?v=3.12.0"></head>
 <body>
 <div class="app">
 <header class="top">
  <button id="menuButton" type="button" class="burger" aria-label="메뉴 열기·닫기"><i></i></button>
- <a class="brand" href="#dashboard"><img class="brand-word" src="assets/logo-word.png?v=3.11.3" alt="HIKARY"><span class="ver">v3.11.3</span></a>
+ <a class="brand" href="#dashboard"><img class="brand-word" src="assets/logo-word.png?v=3.12.0" alt="HIKARY"><span class="ver">v3.12.0</span></a>
  <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="콘텐츠 검색 (상품명·카테고리·No.)" aria-label="콘텐츠 검색"></label>
  <div class="top-right"><span id="connectionState" class="conn">연결 확인 중…</span>
-  <div class="account"><button id="accountButton" type="button" class="avatar" aria-haspopup="true" aria-expanded="false" aria-label="계정 메뉴"><img src="assets/logo-mascot.png?v=3.11.3" alt=""></button>
-   <div id="accountMenu" class="account-menu" hidden><div class="who"><img src="assets/logo-mascot.png?v=3.11.3" alt=""><div><b>HIKARY</b><small>이 기기에서 로그인 중</small></div></div>
+  <div class="account"><button id="accountButton" type="button" class="avatar" aria-haspopup="true" aria-expanded="false" aria-label="계정 메뉴"><img src="assets/logo-mascot.png?v=3.12.0" alt=""></button>
+   <div id="accountMenu" class="account-menu" hidden><div class="who"><img src="assets/logo-mascot.png?v=3.12.0" alt=""><div><b>HIKARY</b><small>이 기기에서 로그인 중</small></div></div>
     <a class="menu-set" href="#settings"><i>⚙</i>설정</a><button id="logoutHere" type="button"><i>⎋</i>로그아웃</button><button id="logoutAll" type="button"><i>⊘</i>모든 기기에서 로그아웃</button><small class="sub">휴대폰·다른 PC에 남은 로그인도 끝내요</small></div></div>
  </div>
 </header>
 <aside id="side" class="side">
- <div class="me" title="내 채널 · HikaryVibe"><img src="assets/logo-mascot.png?v=3.11.3" alt=""><b>내 채널</b><small>HikaryVibe</small></div>
+ <div class="me" title="내 채널 · HikaryVibe"><img src="assets/logo-mascot.png?v=3.12.0" alt=""><b>내 채널</b><small>HikaryVibe</small></div>
  <nav class="nav" aria-label="메뉴"><a href="#dashboard" data-view="dashboard" title="대시보드"><i>▦</i><span class="lbl">대시보드</span></a><a href="#content" data-view="content" title="콘텐츠"><i>▶</i><span class="lbl">콘텐츠</span><span id="requestCount" class="count" hidden title="루미가 기다리는 요청"></span></a><a href="#find" data-view="find" title="소재 찾기"><i>◎</i><span class="lbl">소재 찾기</span></a><a href="#study" data-view="study" title="스터디"><i>✦</i><span class="lbl">스터디</span><span id="studyCount" class="count" hidden title="루미 분석이 도착한 링크"></span></a><a href="#settings" data-view="settings" title="설정" class="nav-set"><i>⚙</i><span class="lbl">설정</span></a></nav>
  <div class="shortcuts"><small>바로가기</small><div class="sc">
   <a class="s" href="https://docs.google.com/spreadsheets/d/1ZSB7FBZTWdT_eLlo3kpom-u2yM5UwHitG059Zci6TUc/edit" target="_blank" rel="noopener noreferrer" aria-label="운영대장 (새 창)"><span aria-hidden="true">▦</span><em>운영대장</em></a>
@@ -48,7 +48,10 @@
 </section>
 
 <section id="contentView" class="view" hidden>
- <h1>콘텐츠<span class="right"><span class="seg" role="group" aria-label="보기 방식"><button id="modeList" type="button" class="on">☰ 목록</button><button id="modeCal" type="button">▦ 캘린더</button></span><button id="refresh" type="button" class="btn sm">새로고침</button></span></h1>
+ <h1>콘텐츠<span id="shortTools" class="right"><span class="seg" role="group" aria-label="보기 방식"><button id="modeList" type="button" class="on">☰ 목록</button><button id="modeCal" type="button">▦ 캘린더</button></span><button id="refresh" type="button" class="btn sm">새로고침</button></span></h1>
+ <!-- v3.12.0 (server 2.25.0): 숏폼 | 롱폼 (HIKARY님: "콘텐츠 메뉴에 탭으로 숏폼 / 롱폼 나누고 숏폼은 현상태 유지"). 숏폼 is the screen as it was. -->
+ <div id="contentTabs" class="ctabs" role="tablist" aria-label="숏폼 · 롱폼"><button type="button" role="tab" data-ctab="short" class="on">숏폼</button><button type="button" role="tab" data-ctab="long">롱폼<small id="longCount"></small><i id="longDot" class="sdot or" hidden title="루미 확인을 기다리는 편이 있어요"></i></button></div>
+ <div id="shortBox">
  <div id="calendarBox" hidden>
   <div class="cal-bar"><button id="calPrev" type="button" class="round" aria-label="이전">‹</button><button id="calNext" type="button" class="round" aria-label="다음">›</button><b id="calRange"></b><button id="calToday" type="button" class="btn sm">오늘</button><span class="seg" role="group" aria-label="주·월"><button id="calWeek" type="button" class="on">주</button><button id="calMonth" type="button">월</button></span><span id="calSlots" class="slots"></span></div>
   <div id="weekGrid" class="week"></div>
@@ -60,6 +63,23 @@
  </div><div class="legend"><span><i class="ok"></i>올라감</span><span><i class="sched"></i>예약됨</span><span><i class="err"></i>오류</span><span><i></i>아직</span></div></div>
  <div class="table"><div class="tr th"><span>콘텐츠</span><span>올릴 곳</span><span>게시·예약</span><span>인포크·키티챗</span><span id="clicksHead">쿠팡 클릭</span><span></span></div><div id="entries"></div></div><div id="entriesFoot" class="list-foot" hidden></div>
  </div>
+ </div>
+ <!-- 롱폼: 말랑이 스토리, one row an EP — the ledger tab 「롱폼」 joined with the owner's Drive by the EP number. A row opens #longform/3. -->
+ <div id="longBox" hidden>
+  <div class="bar"><div id="longFilters" class="filter" role="group" aria-label="롱폼 보기">
+   <button type="button" class="on" data-filter="전체">전체 <b></b></button><button type="button" data-filter="루미 차례">루미 차례 <b></b></button><button type="button" data-filter="조이 차례">조이 차례 <b></b></button><button type="button" data-filter="만드는 중">만드는 중 <b></b></button><button type="button" data-filter="공개">공개 <b></b></button>
+  </div><span class="long-at"><small id="longAt" class="h-sub"></small><button id="longRefresh" type="button" class="btn sm sync" title="드라이브를 다시 읽기" aria-label="드라이브를 다시 읽기">↻</button></span></div>
+  <p id="longError" class="hint warn" hidden></p>
+  <div class="table"><div class="tr lf th"><span>편</span><span>제목 · 주제</span><span>단계</span><span>소통</span><span>소재</span><span>공개일</span></div><div id="longforms"></div></div><div id="longFoot" class="list-foot" hidden></div>
+ </div>
+</section>
+
+<!-- v3.12.0: one episode's page (#longform/3 · /files · /info) — 소통 (Lumi ↔ 조이 md messages), 소재 (documents, pictures by cut), 정보. Read only. -->
+<section id="longformView" class="view ep-page" hidden>
+ <div class="ep-top"><a class="ep-back" href="#longform">‹ 롱폼</a><span class="r"><button id="epRefresh" type="button" class="ibtn" title="드라이브를 다시 읽기" aria-label="드라이브를 다시 읽기">↻</button><a id="epDrive" class="ibtn" target="_blank" rel="noopener noreferrer" title="드라이브 폴더 열기" aria-label="드라이브 폴더 열기">↗</a></span></div>
+ <div class="ep-hero"><small id="epMeta"></small><h1 id="epTitle"></h1><div id="epLine" class="ep-line"></div></div>
+ <div id="epTabs" class="ep-tabs" role="tablist" aria-label="편 보기"><button type="button" role="tab" data-eptab="talk">소통</button><button type="button" role="tab" data-eptab="files">소재</button><button type="button" role="tab" data-eptab="info">정보</button></div>
+ <div id="epTalk" class="ep-pane"></div><div id="epFiles" class="ep-pane" hidden></div><div id="epInfo" class="ep-pane" hidden></div>
 </section>
 
 <section id="findView" class="view" hidden>
@@ -207,11 +227,11 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <section id="loginView" class="login-view" hidden><form id="loginForm" class="login-card">
-<img class="login-mascot" src="assets/logo-mascot.png?v=3.11.3" alt=""><img class="login-word" src="assets/logo-word.png?v=3.11.3" alt="HIKARY"><p class="login-sub">콘텐츠 관리</p>
+<img class="login-mascot" src="assets/logo-mascot.png?v=3.12.0" alt=""><img class="login-word" src="assets/logo-word.png?v=3.12.0" alt="HIKARY"><p class="login-sub">콘텐츠 관리</p>
 <label class="login-field">아이디<input id="loginId" autocomplete="username" autocapitalize="off" spellcheck="false" required maxlength="100"></label>
 <label class="login-field">비밀번호<input id="loginPassword" type="password" autocomplete="current-password" required maxlength="200"></label>
 <label class="login-keep"><input id="loginKeep" type="checkbox" checked>이 기기에서 로그인 유지</label>
 <button id="loginSubmit" type="submit">로그인</button>
 <p id="loginMessage" class="login-message" role="alert" hidden></p>
 <p class="login-foot">5번 틀리면 1시간 동안 로그인을 막아요</p></form></section>
-<script src="js/config.js?v=3.11.3"></script><script src="js/templates.js?v=3.11.3"></script><script src="js/app.js?v=3.11.3"></script></body></html>
+<script src="js/config.js?v=3.12.0"></script><script src="js/templates.js?v=3.12.0"></script><script src="js/md.js?v=3.12.0"></script><script src="js/app.js?v=3.12.0"></script></body></html>

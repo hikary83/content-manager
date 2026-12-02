@@ -158,3 +158,60 @@ test('v3.11.0 바꾼 템플릿 이름·설명은 순서 위에 덮이고(번호�
   const send=async action=>action==='status'?{settings:{values:{templates:{order:['vivid'],hidden:[],default:'vivid',names:{vivid:'생생 온천'}}}}}:{};
   assert.equal((await defaults(send)).templateName,'템플릿 6 생생 온천');
 });
+
+// ── v3.12.0 (server 2.25.0) 롱폼 — 콘텐츠 숏폼 | 롱폼, the episode page, the md reader, the register commands.
+test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페이지(소통 · 소재 · 정보) — 휴대폰 아래 탭은 4개 그대로', () => {
+  const html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
+  for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
+    'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
+  assert.match(html, /<script src="js\/md\.js\?v=3\.12\.0"><\/script><script src="js\/app\.js\?v=3\.12\.0">/);
+  assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
+  assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
+  // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
+  const css = fs.readFileSync(new URL('../docs/css/app.css', import.meta.url), 'utf8'); const dot = /\.sdot\{([^}]*)\}/.exec(css)[1];
+  for (const rule of ['flex:0 0 auto', 'width:8px', 'height:8px', 'aspect-ratio:1', 'border-radius:50%']) assert.ok(dot.includes(rule), rule);
+});
+test('v3.12.0 md 읽기: 표 · 목록(안쪽 목록) · 굵게 · 코드 · 링크를 나누고, http(s)가 아닌 링크와 HTML은 글자로 남긴다', () => {
+  const context = { window: {} }; vm.runInNewContext(fs.readFileSync(new URL('../docs/js/md.js', import.meta.url), 'utf8'), context);
+  const { parse, inline } = context.window.HIKARY_MD;
+  const blocks = parse('# 05_루미_요청 (2026-12-01)\n\n첫 줄\n둘째 줄\n\n1. **제보 경위** — 확인\n   - 지금: 예시\n   - 기사: 예시\n2. 두 번째\n\n| 컷 | 장수 |\n| --- | --- |\n| 02 | 9 |\n\n> 인용\n\n```\n<b>그대로</b>\n```\n\n---\n\n4. 이어지는 번호');
+  assert.deepEqual([...blocks.map(b => b.t)], ['h', 'p', 'ol', 'table', 'quote', 'code', 'hr', 'ol']);
+  assert.deepEqual(JSON.parse(JSON.stringify(blocks[1].c)), [{ t: 'text', v: '첫 줄' }, { t: 'br' }, { t: 'text', v: '둘째 줄' }], '줄바꿈은 줄바꿈으로');
+  assert.equal(blocks[2].items.length, 2); assert.equal(blocks[2].items[0].c[0].t, 'b'); assert.equal(blocks[2].items[0].sub[0].t, 'ul'); assert.equal(blocks[2].items[0].sub[0].items.length, 2);
+  assert.equal(blocks[3].rows[0][1][0].v, '9'); assert.equal(blocks[5].v, '<b>그대로</b>'); assert.equal(blocks[7].start, 4, '빈 줄로 끊긴 번호는 이어서');
+  const link = inline('[근거](https://example.com/a) · [나쁜](javascript:alert(1)) · ![그림](https://x.test/a.png) · https://example.com/b. 끝 · <img src=x>');
+  assert.deepEqual(JSON.parse(JSON.stringify(link.filter(t => t.t === 'a').map(t => t.href))), ['https://example.com/a', 'https://x.test/a.png', 'https://example.com/b'], '그림도 링크로만 · 맨 끝 마침표는 빼요');
+  assert.ok(link.some(t => t.t === 'text' && t.v.includes('[나쁜](javascript:alert(1')) && !link.some(t => t.t === 'a' && /javascript/i.test(t.href)), 'javascript: 링크는 글자');
+  assert.ok(link.some(t => t.t === 'text' && t.v.includes('<img src=x>')), 'HTML은 글자');
+  assert.deepEqual(JSON.parse(JSON.stringify(inline('**[굵은 링크](https://e.test/x)** 와 `코드`'))), [{ t: 'b', c: [{ t: 'a', href: 'https://e.test/x', c: [{ t: 'text', v: '굵은 링크' }] }] }, { t: 'text', v: ' 와 ' }, { t: 'code', v: '코드' }]);
+});
+test('v3.12.0 2단계 정보 고치기: 손댄 칸만 보내고, 그사이 다른 곳에서 바뀌면 손대지 않은 칸은 새 값을 받는다 · 단계 · 유튜브 모양은 서버와 같다', () => {
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8');
+  const server = fs.readFileSync(new URL('../backend/Longform.js', import.meta.url), 'utf8');
+  assert.equal(/const LONG_STAGES = (\[[^\]]*\])/.exec(app)[1], /var LONGFORM_STAGES = (\[[^\]]*\])/.exec(server)[1], '단계 칩 = 서버 단계');
+  assert.equal(/const YOUTUBE_LINK = (\/.*\/i);/.exec(app)[1], /var YOUTUBE_LINK = (\/.*\/i);/.exec(server)[1], '링크 검사 = 서버 검사');
+  const code = [/const editOf = .*\n/, /const editCells = .*\n/, /function epChanges\(edit, sheet\) \{[\s\S]*?\n  \}\n/, /function rebase\(.*\n/].map(re => re.exec(app)[0]).join('');
+  const context = {}; vm.runInNewContext(`${code}this.f = { editOf, epChanges, rebase };`, context); const { editOf, epChanges, rebase } = context.f;
+  const row = { publishAt: '2026-12-05 08:00', videoLink: '', shortsLink: '', memo: '세로 쇼츠도' };
+  const edit = { draft: editOf(row), base: editOf(row) };
+  assert.deepEqual({ ...epChanges(edit, row) }, {}, '손대지 않으면 보낼 것이 없어요');
+  edit.draft.videoLink = ' https://youtu.be/abcdefghijk '; edit.draft.date = '2026-12-06';
+  assert.deepEqual({ ...epChanges(edit, row) }, { publishAt: '2026-12-06 08:00', videoLink: 'https://youtu.be/abcdefghijk' });
+  const later = { ...row, publishAt: '2026-12-05 09:00', memo: '루미가 도구로 고침' }; // 그사이 루미가 메모와 시각을 바꿈
+  rebase(edit, later);
+  assert.deepEqual([edit.draft.date, edit.draft.time, edit.draft.memo], ['2026-12-06', '09:00', '루미가 도구로 고침'], '내가 고친 날짜는 그대로, 손대지 않은 시각 · 메모는 새 값');
+  assert.deepEqual({ ...epChanges(edit, later) }, { publishAt: '2026-12-06 09:00', videoLink: 'https://youtu.be/abcdefghijk' }, '루미가 바꾼 메모를 옛 값으로 덮지 않아요');
+  edit.draft.date = ''; assert.equal(epChanges(edit, later).publishAt, '', '날짜를 지우면 시각이 남아도 공개일을 지워요');
+  const css = fs.readFileSync(new URL('../docs/css/app.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('.ep-edit input,.ep-edit textarea{font-size:16px}'), '휴대폰에서 칸을 눌러도 화면이 커지지 않게 (iOS는 16px 밑이면 확대)');
+  assert.match(css, /\.ef-acts\{position:sticky;bottom:62px/, '휴대폰에서 저장 · 취소가 아래 탭 위에 붙어 있어요');
+});
+test('v3.12.0 등록 도구 longform: 칸=값을 한국어 칸 이름으로 받고(대본컨펌 → 대본 컨펌), 썸네일은 hikary/longform/EP03에 올려 저장한다', async () => {
+  const { longformChanges, longformThumb } = await import('../tools/register.mjs');
+  assert.deepEqual(longformChanges('3', ['제목=난중일기', '단계=대본컨펌', '공개일=2026-12-05 08:00', '메모=a=b']), { ep: 3, title: '난중일기', stage: '대본 컨펌', publishAt: '2026-12-05 08:00', memo: 'a=b' });
+  assert.throws(() => longformChanges('EP3', ['제목=x']), /EP 번호/); assert.throws(() => longformChanges('3', ['색=빨강']), /칸은/); assert.throws(() => longformChanges('3', []), /바꿀 칸/);
+  const sent = []; const put = async (file, kind, id) => ({ secure_url: `https://res.cloudinary.com/demo/image/upload/v1/${id}.png`, width: 1280, height: 720, kind, file });
+  const done = await longformThumb('3', 'thumb.png', async (action, payload) => { sent.push([action, payload]); return { episode: { ep: 3, thumbUrl: payload.thumbUrl } }; }, put);
+  assert.deepEqual(sent, [['longformSave', { ep: 3, thumbUrl: 'https://res.cloudinary.com/demo/image/upload/v1/hikary/longform/EP03.png' }]]); assert.equal(done.uploaded.kind, 'image');
+});
