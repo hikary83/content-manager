@@ -119,10 +119,11 @@ function studyAct(action, payload) {
   }
 }
 // v3.12.0 mock 롱폼 (server 2.25.0 Longform.js): the ledger tab 「롱폼」 + a made-up Drive. Example text only (not the real 소통 files).
-// EP03 waits for 조이 = ChatGPT (Lumi wrote last), EP02 waits for Lumi (조이 wrote last → 할 일), EP01 has no Drive folder (a ledger row only).
+// EP03 waits for 조이 = ChatGPT (Lumi wrote last), EP01 has no Drive folder (a ledger row only). v3.13.1: EP02 is like the real one —
+// 공개 with only 00_루미_소통-안내 in 소통, so nobody's turn (it showed 「조이 답변 기다리는 중」). Tap 예약 · 공개 on EP03 to see its turn go.
 const longSheet = [
   { ep: 1, title: '소리가 하루 동안 사라진다면', topic: '소리', stage: '공개', publishAt: '2026-11-28 08:00', videoLink: 'https://www.youtube.com/watch?v=MOCKep01aaa', shortsLink: 'https://youtube.com/shorts/MOCKep01sss', thumbUrl: 'https://res.cloudinary.com/demo/image/upload/sample.jpg', memo: '', updatedAt: '2026-11-28 09:10' },
-  { ep: 2, title: '땅속 125m에서 걸려 온 전화', topic: '구봉광산', stage: '예약', publishAt: '2026-12-01 08:00', videoLink: 'https://youtu.be/MOCKep02vvv', shortsLink: 'https://youtube.com/shorts/MOCKep02sss', thumbUrl: 'https://res.cloudinary.com/demo/image/upload/couple.jpg', memo: '세로 쇼츠도 같은 시각 (목업)', updatedAt: '2026-11-30 17:20' },
+  { ep: 2, title: '땅속 125m에서 걸려 온 전화', topic: '구봉광산', stage: '공개', publishAt: '2026-12-01 08:00', videoLink: 'https://youtu.be/MOCKep02vvv', shortsLink: 'https://youtube.com/shorts/MOCKep02sss', thumbUrl: 'https://res.cloudinary.com/demo/image/upload/couple.jpg', memo: '세로 쇼츠도 같은 시각 (목업)', updatedAt: '2026-11-30 17:20' },
   { ep: 3, title: '(목업) 사라진 편지 세 통', topic: '예시주제', stage: '그림', publishAt: '2026-12-05 08:00', videoLink: '', shortsLink: '', thumbUrl: '', memo: '', updatedAt: '2026-12-01 16:40' }
 ].map(item => ({ ...item, revision: 'lf' + item.ep }));
 // v3.13.0 (server 2.26.0): YouTube's public numbers — made up (real numbers never go in the repo). EP02's main video is still
@@ -144,8 +145,7 @@ const longTalk = {
     { no: 5, from: '루미', file: '05_루미_EP03-레이어-A묶음-요청.md', at: '2026-12-01 16:33', text: '# 05_루미_EP03-레이어-A묶음-요청 (2026-12-01)\n\n편지 레이어 15장을 확인했어요. 이번은 **A 묶음 — 02~20컷**이에요. (목업)\n\n## 1. 레이어\n\n| 컷 | 장수 | 파일 |\n| --- | --- | --- |\n| 02 | 9 | 02-배경 · 02-목록 · 02-서간첩 … |\n| 04 | 3 | 04-배경 · 04-눈입자 · 04-앞가지 |\n\n## 2. 답변\n\n`06_조이_EP03-A묶음-답변.md`로 이 소통 폴더에.' }
   ],
   2: [
-    { no: 0, from: '루미', file: '00_루미_소통-안내.md', at: '2026-11-30 17:44', text: '# 00_루미_소통-안내 (목업)\n\n안내 글이에요.' },
-    { no: 1, from: '조이', file: '01_조이_EP02-쇼츠썸네일-답변.md', at: '2026-12-01 10:12', text: '# 01_조이_EP02-쇼츠썸네일-답변\n\n쇼츠 썸네일 두 가지를 `썸네일` 폴더에 올렸어요. (목업)' }
+    { no: 0, from: '루미', file: '00_루미_소통-안내.md', at: '2026-11-30 17:44', text: '# 00_루미_소통-안내 (목업)\n\n안내 글이에요.' }
   ]
 };
 const talkOf = ep => (longTalk[ep] || []).map(m => ({ ...m, id: `mock-msg-${m.no}${ep === 3 ? '' : '-' + ep}`, url: mockFile(`mock-msg-${m.no}`), side: m.from === '루미' ? 'left' : 'right', topic: m.file.replace(/^\d+_[^_]+_|\.md$/g, '').replace(/-/g, ' '), edited: m.edited || '', size: m.text.length }));

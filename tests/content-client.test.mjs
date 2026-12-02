@@ -165,7 +165,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.13\.0"><\/script><script src="js\/app\.js\?v=3\.13\.0">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.13\.1"><\/script><script src="js\/app\.js\?v=3\.13\.1">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -231,7 +231,22 @@ test('v3.13.0 유튜브 공개 숫자: 목록 위 구독 ○○ / 1,000 · 공�
   const css = fs.readFileSync(new URL('../docs/css/app.css', import.meta.url), 'utf8');
   for (const rule of ['.long-ch{', '.yt-when{', '.yt-m{']) assert.ok(css.includes(rule), rule);
 });
-test('v3.12.0 등록 도구 longform: 칸=값을 한국어 칸 이름으로 받고(대본컨펌 → 대본 컨펌), 썸네일은 hikary/longform/EP03에 올려 저장한다', async () => {
+test('v3.13.1 소통 차례: 예약 · 공개한 편과 00(소통 안내)만 있는 편은 차례가 없다 — 목록 · 할 일 · 보기 칩 · 탭 점 · 아래 줄이 같은 규칙', () => {
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8');
+  const code = [/const DONE_STAGES = .*\n/, /const turnOf = .*\n/].map(re => re.exec(app)[0]).join('');
+  const context = {}; vm.runInNewContext(`${code}this.turnOf = turnOf;`, context); const { turnOf } = context;
+  const rumi = { no: 5, from: '루미' }, anne = { no: 0, from: '루미' };
+  assert.equal(turnOf(rumi, '조이', '그림'), '조이', '만드는 중이면 서버 차례 그대로');
+  assert.equal(turnOf({ no: 6, from: '조이' }, '루미', '대본 컨펌'), '루미');
+  for (const stage of ['예약', '공개']) assert.equal(turnOf(rumi, '조이', stage), '', `${stage}한 편은 차례 없음`);
+  assert.equal(turnOf(anne, '조이', '공개'), '', 'EP02 꼴: 공개 + 00만'); assert.equal(turnOf(anne, '조이', '기획'), '', '00 안내만 있으면 요청이 아니에요');
+  assert.equal(turnOf(null, '', ''), ''); assert.equal(turnOf(rumi, undefined, ''), '');
+  // Every place that shows a turn goes through turnOf — no one reads the server's waiting by itself.
+  assert.doesNotMatch(app, /\.waiting\s*[=!]==|if \(\S*\.waiting\)/, '서버 waiting을 바로 비교하지 않아요');
+  assert.match(app, /'루미 차례': item => longTurn\(item\) === '루미', '조이 차례': item => longTurn\(item\) === '조이'/);
+  assert.match(app, /longforms\.filter\(one => longTurn\(one\) === '루미'\)\) add\(/, '대시보드 할 일');
+});
+test('v3.12.0 등록 도구 longform:칸=값을 한국어 칸 이름으로 받고(대본컨펌 → 대본 컨펌), 썸네일은 hikary/longform/EP03에 올려 저장한다', async () => {
   const { longformChanges, longformThumb } = await import('../tools/register.mjs');
   assert.deepEqual(longformChanges('3', ['제목=난중일기', '단계=대본컨펌', '공개일=2026-12-05 08:00', '메모=a=b']), { ep: 3, title: '난중일기', stage: '대본 컨펌', publishAt: '2026-12-05 08:00', memo: 'a=b' });
   assert.throws(() => longformChanges('EP3', ['제목=x']), /EP 번호/); assert.throws(() => longformChanges('3', ['색=빨강']), /칸은/); assert.throws(() => longformChanges('3', []), /바꿀 칸/);

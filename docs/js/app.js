@@ -603,7 +603,7 @@
     if (studyCount('검토요청')) add(`스터디 검토 요청 ${studyCount('검토요청')}개${again ? ` (다시 요청 ${again})` : ''} — Claude에서 「스터디 확인해줘」`, button('보기', () => { go('study'); setStudyFilter('검토요청'); }));
     if (studyCount('검토완료')) add(`스터디 결정 대기 ${studyCount('검토완료')}개 — Claude에서 「스터디 S○ 얘기하자」`, button('보기', () => { go('study'); setStudyFilter('검토완료'); }));
     // v3.12.0: 말랑이 스토리 — 조이 (or HIKARY님) wrote last in an episode's 소통 folder, so Lumi should look. The web cannot wake Claude.
-    for (const item of longforms.filter(one => one.drive?.sotong?.waiting === '루미')) add(`${epName(item.ep)} 소통 — 루미 확인 기다리는 중 · Claude에서 「드라이브 봐줘」`, button('보기', () => { location.hash = `#longform/${item.ep}`; }));
+    for (const item of longforms.filter(one => longTurn(one) === '루미')) add(`${epName(item.ep)} 소통 — 루미 확인 기다리는 중 · Claude에서 「드라이브 봐줘」`, button('보기', () => { location.hash = `#longform/${item.ep}`; }));
     if (!items.length) items.push(element('div', 'trow ok-line', '할 일이 없어요'));
     return items;
   }
@@ -1334,16 +1334,21 @@
   const publishText = at => at ? `${at.slice(5, 10)}(${dayName(at)})${at.length > 10 ? ' ' + at.slice(11, 16) : ''}` : '';
   function dday(at) { if (!at) return ''; const days = Math.round((new Date(at.slice(0, 10) + 'T00:00') - new Date(today() + 'T00:00')) / 864e5); return days > 0 ? `D-${days}` : days === 0 ? 'D-day' : ''; }
   function stageChip(stage) { return stage ? element('span', `stage ${stageClass(stage)}`, stage) : element('span', 'dim', '—'); }
-  // The turn line (list · page · 할 일): Lumi wrote last → 조이's answer, 조이 or HIKARY wrote last → Lumi's look.
-  function talkLine(sotong, short = false) {
+  // Whose turn (list · page · 할 일 · 보기 칩): the server's waiting — Lumi wrote last → 조이's answer, 조이 or HIKARY wrote last → Lumi's look —
+  // but nobody once the episode is 예약 · 공개, and nobody while 소통 holds only 00 (the 소통 안내, not a request). v3.13.1, HIKARY님 "고쳐줘"
+  // (2026-12-02): 공개된 EP02 with only 00_루미_소통-안내 showed 「조이 답변 기다리는 중」. Here, not on the server, so a 단계 tap counts at once.
+  const DONE_STAGES = ['예약', '공개'];
+  const turnOf = (last, waiting, stage) => !last?.no || DONE_STAGES.includes(stage) ? '' : waiting || '';
+  const longTurn = item => turnOf(item.drive?.sotong?.last, item.drive?.sotong?.waiting, item.sheet?.stage);
+  function talkLine(sotong, stage) {
     const box = element('span', 'talk');
     if (!sotong) { box.append(element('span', 'dim', '드라이브 폴더 없음')); return box; }
-    const last = sotong.last; const no = last ? String(last.no).padStart(2, '0') : '';
-    if (sotong.waiting) {
+    const last = sotong.last; const no = last ? String(last.no).padStart(2, '0') : ''; const waiting = turnOf(last, sotong.waiting, stage);
+    if (waiting) {
       const head = element('span', 'tk'); // the dot, whose turn and the number as one block, centred together (v3.12.1)
-      const who = element('b'); who.append(element('i', `sdot ${sotong.waiting === '루미' ? 'or' : 'gr'}`), document.createTextNode(sotong.waiting === '루미' ? '루미 차례' : '조이 차례'));
+      const who = element('b'); who.append(element('i', `sdot ${waiting === '루미' ? 'or' : 'gr'}`), document.createTextNode(waiting === '루미' ? '루미 차례' : '조이 차례'));
       head.append(who, element('span', 'n', `· ${no}`));
-      box.append(head); if (!short && last) box.append(element('small', '', `${shortDate(last.at)}부터`));
+      box.append(head, element('small', '', `${shortDate(last.at)}부터`));
     }
     else box.append(element('span', 'dim', last ? `글 ${sotong.count}개 · ${shortDate(last.at.slice(0, 10))}` : '아직 글 없음'));
     return box;
@@ -1366,8 +1371,8 @@
     finally { if (call === longCall) { longLoading = false; renderLong(); } }
   }
   const LONG_FILTERS = {
-    전체: () => true, '루미 차례': item => item.drive?.sotong?.waiting === '루미', '조이 차례': item => item.drive?.sotong?.waiting === '조이',
-    '만드는 중': item => !['예약', '공개'].includes(item.sheet?.stage || ''), 공개: item => item.sheet?.stage === '공개'
+    전체: () => true, '루미 차례': item => longTurn(item) === '루미', '조이 차례': item => longTurn(item) === '조이',
+    '만드는 중': item => !DONE_STAGES.includes(item.sheet?.stage || ''), 공개: item => item.sheet?.stage === '공개'
   };
   function setCtab(next) {
     ctab = next === 'long' ? 'long' : 'short'; try { localStorage.setItem('hikary-content-tab', ctab); } catch {}
@@ -1427,7 +1432,7 @@
       when.append(yt);
     }
     tr.append(ep, box, element('div', 'lf-stage'), element('div', 'lf-talk'), stuff, when);
-    tr.children[2].append(stageChip(item.sheet?.stage)); tr.children[3].append(talkLine(item.drive?.sotong));
+    tr.children[2].append(stageChip(item.sheet?.stage)); tr.children[3].append(talkLine(item.drive?.sotong, item.sheet?.stage));
     return tr;
   }
   function setLongFilter(next) { longFilter = next; longPage = 0; for (const node of $('longFilters').children) node.classList.toggle('on', node.dataset.filter === next); renderLong(); }
@@ -1474,7 +1479,11 @@
     const folder = drive?.folderUrl || item.drive?.folderUrl || ''; $('epDrive').hidden = !folder; if (folder) $('epDrive').href = folder;
     for (const node of $('epTabs').children) {
       const on = node.dataset.eptab === ep.tab; node.classList.toggle('on', on); node.setAttribute('aria-selected', on);
-      if (node.dataset.eptab === 'talk') { node.textContent = ep.talk ? `소통 ${ep.talk.messages.length}` : '소통'; if (ep.talk?.waiting === '루미') node.append(element('i', 'sdot or')); else if (ep.talk?.waiting === '조이') node.append(element('i', 'sdot gr')); }
+      if (node.dataset.eptab === 'talk') {
+        node.textContent = ep.talk ? `소통 ${ep.talk.messages.length}` : '소통';
+        const turn = ep.talk ? turnOf(ep.talk.messages.at(-1), ep.talk.waiting, sheet?.stage) : '';
+        if (turn) node.append(element('i', `sdot ${turn === '루미' ? 'or' : 'gr'}`));
+      }
     }
     $('epTalk').hidden = ep.tab !== 'talk'; $('epFiles').hidden = ep.tab !== 'files'; $('epInfo').hidden = ep.tab !== 'info';
     if (ep.tab === 'talk') renderTalk(); else if (ep.tab === 'files') renderFiles(); else renderInfo(sheet, drive || item.drive);
@@ -1530,9 +1539,11 @@
   function statusBar(talk) {
     const bar = element('div', 'ep-status'); const last = talk.messages.at(-1); const s = element('div', 's'); const note = element('p');
     const no = last ? String(last.no).padStart(2, '0') : ''; const since = last ? `${shortDate(last.at)}부터` : '';
-    if (!last) { s.append(element('span', '', '아직 주고받은 글이 없어요')); }
-    else if (talk.waiting === '조이') { s.append(element('i', 'sdot gr'), element('b', '', '조이 답변 기다리는 중')); note.textContent = `${no} 루미 · ${since} — 조이에게 「소통 ${no} 요청서 보고 처리해」`; }
-    else if (talk.waiting === '루미') { s.append(element('i', 'sdot or'), element('b', '', '루미 확인 기다리는 중')); note.textContent = `${no} ${WHO[last.from] || last.from} · ${since} — Claude에서 「드라이브 봐줘」라고 해 주세요`; }
+    const stage = epSheet()?.stage; const waiting = turnOf(last, talk.waiting, stage);
+    if (!last?.no) { s.append(element('span', '', '아직 주고받은 글이 없어요')); } // 00 (소통 안내) alone is not an exchange
+    else if (!waiting && DONE_STAGES.includes(stage)) { s.append(element('span', '', `${stage}한 편이라 차례를 세지 않아요 · 마지막 글: ${no} ${WHO[last.from] || last.from} · ${shortDate(last.at)}`)); }
+    else if (waiting === '조이') { s.append(element('i', 'sdot gr'), element('b', '', '조이 답변 기다리는 중')); note.textContent = `${no} 루미 · ${since} — 조이에게 「소통 ${no} 요청서 보고 처리해」`; }
+    else if (waiting === '루미') { s.append(element('i', 'sdot or'), element('b', '', '루미 확인 기다리는 중')); note.textContent = `${no} ${WHO[last.from] || last.from} · ${since} — Claude에서 「드라이브 봐줘」라고 해 주세요`; }
     else { s.append(element('span', '', `마지막 글: ${no} ${last.from} · ${shortDate(last.at)}`)); }
     bar.append(s); if (note.textContent) bar.append(note); return bar;
   }

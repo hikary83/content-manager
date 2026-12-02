@@ -299,7 +299,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const s = item.sheet || {}; const d = item.drive; const img = d?.images; const talk = d?.sotong;
       const count = ([have, total]) => total ? `${have}/${total}` : `${have}장`;
       console.log(`EP${String(item.ep).padStart(2, '0')}  ${s.stage || '—'}  ${s.publishAt || '공개일 —'}  ${s.title || d?.topic || ''}`
-        + `  · 소통 ${talk ? `${talk.count}개${talk.last ? ` · 마지막 ${String(talk.last.no).padStart(2, '0')} ${talk.last.from}` : ''}${talk.waiting ? ` · ${talk.waiting} 차례` : ''}` : '—'}`
+        + `  · 소통 ${talk ? `${talk.count}개${talk.last ? ` · 마지막 ${String(talk.last.no).padStart(2, '0')} ${talk.last.from}` : ''}${talk.waiting && talk.last?.no && !['예약', '공개'].includes(s.stage) ? ` · ${talk.waiting} 차례` : ''}` : '—'}` // = web turnOf (v3.13.1)
         + `  · 그림 ${img ? `원본 ${count(img.originals)} 레이어 ${count(img.layers)}` : '—'}  · 시트 ${item.sheet ? '✓' : '✕'} 드라이브 ${d ? '✓' : '✕'}`);
     }
     if (data.driveError) console.log(`드라이브: ${data.driveError}`);
