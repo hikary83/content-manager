@@ -1,4 +1,4 @@
-# HIKARY 콘텐츠 관리 v3.13.1
+# HIKARY 콘텐츠 관리 v3.14.0
 
 2026-11-06 · GitHub Pages + Google Apps Script + Google Sheets. 콘텐츠는 Claude에서 만든다.
 
@@ -7,7 +7,7 @@
 - 작업 기준은 저장소 맨 위 [CLAUDE.md](CLAUDE.md)(지시서)입니다. 어느 PC에서든 Claude가 이 파일을 먼저 읽습니다.
 - `docs/`: 「기록」(업로드 관리)·「상품 찾기」 두 탭. Pages 설정은 `main` / `/docs`.
 - `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`) · `longforms` · `longform` · `sotong` · `longformDoc` · `longformSave`(v3.12.0, `backend/Longform.js` — 드라이브 읽기 전용, 「롱폼」 탭은 웹 정보 탭 · 등록 도구가 써요), 시간 트리거 `syncPublishing`. Gemini 동작은 되돌리기 대비로 남아 있습니다.
-- `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
+- `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. 게시 예정일(`plan <No.> <날짜>`)은 v3.14.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
 - `scripts/preview-mock.mjs`: 가짜 데이터로 웹 확인 (http://127.0.0.1:4175/). `scripts/preview-content.mjs`: 실제 서버로 웹 확인 (http://127.0.0.1:4173/).
 - `scripts/reel/`: 사진 4장 + `video-job.json` → ffmpeg 무자막 MP4.
 - `contents/`: 만든 파일 보관 폴더. git에서 제외합니다(저장소가 공개).
@@ -15,6 +15,22 @@
 
 ## 최초 연결
 
+### v3.14.0 게시 예정일 (2026-12-03, 서버 2.27.0)
+
+- 사람 승인: "웅~ 시안 보자" → "굿ㅎ 진행해줘" (2026-12-03). 한 번에 여러 개를 만들고 등록은 나중에 해서, 무엇을 언제 올릴지 화면에서 보이게 했어요.
+- 운영대장 **42번 칸 「예정일」**(`planDate`, `YYYY-MM-DD`, 비면 없음). 시각은 설정의 게시 기본 시각(지금 07:55)이에요.
+  - 등록 도구가 이 칸 없이 저장해도 시트 값을 지켜요 (`MANAGED_KEYS`). entry.json에 `planDate`를 넣어도 돼요.
+  - 한 곳이라도 예약됨 · 업로드완료가 되면 웹은 예정일을 무시해요 (지우지는 않아요). 그때부터는 예약 · 게시 날짜가 보여요.
+- 웹
+  - 목록 「게시·예약」 칸: 파란 점선 칩 **예정 12.05**, 날짜가 지나면 빨간 **예정 12.02 지남**
+  - 캘린더: 예정일만 있는 상품은 점선 카드(영상 준비됨 · 영상 없음). 쇼츠가 둘 이상인 날은 「2개 겹침」(주간) · 「겹침」(월간)
+  - ✎ 창 오른쪽 **게시 예정일** 칸 — 같은 날 다른 상품이 있으면 빨간 줄로 알려 줘요. 비우면 예정일이 지워져요
+  - 「게시」 창: 날짜 기본값이 예정일이에요 (지났으면 다음 빈 날). 다른 상품의 예정일도 찬 날로 쳐요
+  - 대시보드 할 일 **맨 위**: 내일 · 오늘 · 지난 예정인데 아직 「게시」를 안 건 상품, 「게시」 버튼과 함께 (지난 것부터)
+- 등록 도구: `node tools/register.mjs plan 283 12-05 284 2026-12-06 285 -`
+  - `12-05`는 올해 날짜예요. 석 달 넘게 지난 날짜면 내년으로 쳐요 (12월에 1월을 정할 수 있게).
+  - `-`는 예정일을 지워요. 적은 No.를 모두 찾은 뒤에 저장해요 — 하나라도 없으면 아무것도 바꾸지 않아요.
+  - 같은 날 다른 상품이 있으면 알려 줘요.
 ### v3.13.1 롱폼 소통 차례 (2026-12-02, 웹만 — 서버 2.26.0 그대로)
 
 - 사람 승인: "고쳐줘" (2026-12-02). 공개된 EP02 소통 탭에 「조이 답변 기다리는 중」이 떴어요. 소통 폴더에 `00_루미_소통-안내.md` 한 장뿐이라 「루미가 마지막 → 조이 차례」로 셌어요.

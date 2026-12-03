@@ -1,6 +1,6 @@
 # HIKARY 콘텐츠 기록
 
-서비스 버전 **v3.13.1** · 2026-12-02 (서버 2.26.0) — 로그인이 필요합니다 · 어두운 화면(대시보드 · 콘텐츠 숏폼/롱폼 · 소재 찾기 · 스터디)
+서비스 버전 **v3.14.0** · 2026-12-03 (서버 2.27.0) — 로그인이 필요합니다 · 어두운 화면(대시보드 · 콘텐츠 숏폼/롱폼 · 소재 찾기 · 스터디)
 
 쿠팡 상품으로 쇼츠·캐러셀을 **Claude에서 직접 만들고**, 이 웹에는 등록 이력과 플랫폼별 업로드 기록만 남깁니다.
 작업 기준은 [CLAUDE.md](CLAUDE.md)(지시서), 설정·배포·변경 이력은 [SETUP.md](SETUP.md)를 참고하세요.
@@ -12,6 +12,7 @@ node tools/register.mjs save contents/<폴더>/entry.json   # 「등록해줘」
 node tools/register.mjs video contents/<폴더>/entry.json  # 「게시」할 영상을 Cloudinary에 (.env 키)
 node tools/register.mjs cover contents/<폴더>/entry.json  # 커버 원본을 Cloudinary에 (대시보드 · 「커버 저장」)
 node tools/register.mjs template <id> <장면.png>          # 요청 창 템플릿 미리보기 (docs/js/templates.js에 주소 한 줄)
+node tools/register.mjs plan 283 12-05 284 12-06          # 게시 예정일 (- 는 지우기, 운영대장 42번 칸)
 node --test tests/content-backend.test.mjs tests/content-client.test.mjs tests/travel-extraction.test.mjs tests/production.test.mjs tests/reel.test.mjs tests/reference.test.mjs tests/carousel.test.mjs tests/motion.test.mjs
 ```
 

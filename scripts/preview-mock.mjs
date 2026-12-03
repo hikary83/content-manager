@@ -28,6 +28,16 @@ const rows = [
 // v3.8.1 mock: older example products so the 콘텐츠 list has two pages (25 rows, 20 a page).
 rows.push(...Array.from({ length: 21 }, (_, i) => row({ productName: `예전 예시 상품 ${i + 1} (목업)`, inpockNo: String(250 - i), createdAt: `2026-10-${String(30 - i).padStart(2, '0')}`,
   ...(i % 3 ? done('youtube', `2026-10-${String(30 - i).padStart(2, '0')} 07:55`) : {}), ...(i % 3 === 1 ? done('tiktok', `2026-10-${String(30 - i).padStart(2, '0')} 07:55`) : {}) })));
+// v3.14.0 「예정일」 mock: products made in one batch around today — posted, scheduled and planned (planDate), so the list,
+// the week calendar, 「게시」 and 할 일 show every case: 281 is past its day, 282 is tomorrow, 283 · 284 share a day, 286 has no plan.
+const rel = (n, time) => `${new Date(Date.now() + n * 864e5).toLocaleDateString('sv-SE')}${time ? ' ' + time : ''}`;
+const batch = (no, look, fields) => row({ productName: `예시 숙소 ${no} (목업)`, category: '여행', inpockNo: String(no), createdAt: rel(-4), coverUrl: `https://res.cloudinary.com/demo/image/upload/${look}sample.jpg`,
+  videoUrl: 'https://res.cloudinary.com/demo/video/upload/dog.mp4', videoDate: rel(-4, '20:00'), ...fields });
+const all3 = (status, date) => Object.fromEntries(['youtube', 'instagram', 'tiktok'].flatMap(p => [[p + 'Status', status], [p + 'Date', date], ...(status === '업로드완료' ? [[p + 'Link', `https://example.com/${p}`]] : [])]));
+rows.unshift(
+  batch(286, 'a_hflip/'), batch(285, 'e_sepia/', { planDate: rel(5), videoUrl: '', videoDate: '' }), batch(284, 'e_grayscale/', { planDate: rel(2) }), batch(283, '', { planDate: rel(2) }),
+  batch(282, 'a_vflip/', { planDate: rel(1) }), batch(281, 'e_sepia/', { planDate: rel(-1) }),
+  batch(280, '', all3('예약됨', rel(0, '07:55'))), batch(279, 'e_grayscale/', all3('업로드완료', rel(-2, '07:55'))), batch(278, 'a_hflip/', all3('업로드완료', rel(-3, '07:55'))));
 // Fake product finder: same rolling 20-calls-an-hour budget and 6-hour reuse as backend/Coupang.js, no real Coupang call.
 const CATEGORIES = [[1025, '국내여행'], [1026, '해외여행'], [1012, '식품'], [1014, '생활용품'], [1016, '가전디지털']];
 const calls = []; const saved = new Map();

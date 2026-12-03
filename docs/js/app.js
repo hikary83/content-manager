@@ -53,7 +53,11 @@
   const publishOf = row => PUBLISH.filter(([key]) => key !== 'instagram' || igType(row) === '릴스');
   const igLocked = row => ['instagram', 'carousel'].some(key => ['업로드완료', '예약됨'].includes(row[key + 'Status']));
   const openToPublish = row => publishOf(row).some(([key]) => !settledPlace(row[key + 'Status']));
-  const TEXT_KEYS = ['productName', 'category', 'sourceUrl', 'affiliateUrl', 'inpockNo', 'inpockTitle', 'script', 'instagram', 'kittyKeyword', 'kittyDm', 'tiktok', 'notes'];
+  // v3.14.0 (server 2.27.0, ledger column 42): 「예정일」 planDate — the day the owner means to post a product made in a batch (YYYY-MM-DD, at
+  // 「게시 기본 시각」). It only counts until something goes out: once a place is scheduled or up, the 예약 · 올라감 dates take over.
+  const outYet = row => PUBLISH.some(([key]) => ['예약됨', '업로드완료'].includes(row[key + 'Status']));
+  const planOf = row => /^\d{4}-\d{2}-\d{2}$/.test(row.planDate || '') && !outYet(row) ? row.planDate : '';
+  const TEXT_KEYS = ['productName', 'category', 'sourceUrl', 'affiliateUrl', 'inpockNo', 'inpockTitle', 'script', 'instagram', 'kittyKeyword', 'kittyDm', 'tiktok', 'notes', 'planDate'];
   const imageUrl = value => /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(value || '') ? value : '';
   // The ledger keeps one YouTube cell: first line 「제목: …」, a blank line, then the description.
   const splitYoutube = text => { const match = /^제목:[ \t]*(.*)(?:\r?\n([\s\S]*))?$/.exec(text || ''); return match ? [match[1].trim(), (match[2] || '').trim()] : ['', (text || '').trim()]; };
@@ -265,7 +269,10 @@
     const done = posted(row); const last = lastPosted(row);
     const left = placesOf(row).filter(([key]) => !['업로드완료', '보류'].includes(row[key + 'Status'])).map(([, name]) => name);
     const errors = PLATFORMS.filter(([key]) => row[key + 'Status'] === '오류').length;
-    if (scheduled) box.append(element('span', 'chip sched', `예약 ${shortDate(scheduled)}`)); else box.append(document.createTextNode(last ? shortDate(last) : '—'));
+    const plan = planOf(row); const late = plan && plan < today();
+    if (scheduled) box.append(element('span', 'chip sched', `예약 ${shortDate(scheduled)}`));
+    else if (plan) box.append(element('span', `chip plan${late ? ' late' : ''}`, `예정 ${shortDate(plan)}${late ? ' 지남' : ''}`));
+    else box.append(document.createTextNode(last ? shortDate(last) : '—'));
     box.append(element('small', '', errors ? `오류 ${errors}곳` : done ? (left.length ? `${done}곳 올라감 · ${left.length === 1 ? left[0] + ' 남음' : left.length + '곳 남음'}` : '다 올라감') : `등록 ${shortDate(row.createdAt)}`));
     return box;
   }
@@ -330,7 +337,7 @@
 
   // ── v3.1.0 캘린더 (주간 · 월간): posted and scheduled places by day. An empty day's 「＋」 opens 「게시」 for that day at POST_TIME.
   const DOW = ['일', '월', '화', '수', '목', '금', '토']; // v3.7.1: weeks start on Sunday (사람: "일욜로 바꾸자", 2026-11-16) — the order of getDay()
-  const STATE_WORD = { done: '올라감', sched: '예약됨', err: '오류' };
+  const STATE_WORD = { done: '올라감', sched: '예약됨', err: '오류', plan: '예정' };
   const dayKey = date => date.toLocaleDateString('sv-SE');
   const today = () => dayKey(new Date());
   const addDays = (date, n) => { const day = new Date(date); day.setDate(day.getDate() + n); return day; };
@@ -354,20 +361,26 @@
     // v3.12.0: 롱폼 공개일 from the ledger tab 「롱폼」 — a purple card (dashed until 예약). 「＋ 비어 있음」 and Buffer's slots count shorts only.
     const longs = longforms.filter(item => item.sheet?.publishAt).map(item => ({ long: item, day: item.sheet.publishAt.slice(0, 10), time: item.sheet.publishAt.slice(11, 16), keys: [],
       state: item.sheet.stage === '공개' ? 'done' : item.sheet.stage === '예약' ? 'sched' : 'plan' }));
-    return [...shorts, ...longs].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+    // v3.14.0: a planned product is a dashed card on its 예정일 at 「게시 기본 시각」 — it fills the day like a post (no 「＋ 비어 있음」).
+    const plans = rows.filter(planOf).map(row => ({ row, day: planOf(row), time: postTime(), keys: [], state: 'plan' }));
+    return [...shorts, ...plans, ...longs].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
   }
   const eventsOn = (list, day) => list.filter(event => event.day === day);
   const shortsOn = (list, day) => eventsOn(list, day).filter(event => !event.long);
+  // One short a day: other products already up, scheduled or planned that day (for the ✎ note and the calendar's 「겹침」).
+  const takenOn = (day, exceptId) => rows.filter(row => row.id !== exceptId && (planOf(row) === day || PUBLISH.some(([key]) => ['예약됨', '업로드완료'].includes(row[key + 'Status']) && (row[key + 'Date'] || '').startsWith(day))));
   function eventCard(event) {
     if (event.long) {
       const card = button('', () => { location.hash = `#longform/${event.long.ep}`; }, `ev long ${event.state}`);
       const top = element('span', 'ev-top'); top.append(longThumb(event.long), element('b', '', `${epName(event.long.ep)} ${longTitle(event.long)}`));
       card.append(element('span', 't', `${event.time || '—'} · 롱폼 ${event.state === 'done' ? '공개' : event.state === 'sched' ? '예약' : event.long.sheet.stage || '공개 예정'}`), top); return card;
     }
-    const card = button('', () => openDetail(event.row), `ev ${event.state}`);
+    const late = event.state === 'plan' && event.day < today();
+    const card = button('', () => openDetail(event.row), `ev ${event.state}${late ? ' late' : ''}`);
     const top = element('span', 'ev-top'); top.append(thumb(event.row), element('b', '', label(event.row)));
     const marks = element('span', 'pfs'); for (const key of event.keys) marks.append(placeIcon(event.row, key, PLATFORMS.find(([name]) => name === key)[1]));
-    card.append(element('span', 't', `${event.time || '—'} · ${STATE_WORD[event.state]}`), top, marks); return card;
+    if (event.state === 'plan') marks.append(element('small', event.row.videoUrl ? 'ok' : 'none', event.row.videoUrl ? '영상 준비됨' : '영상 없음'));
+    card.append(element('span', 't', `${event.time || '—'} · ${STATE_WORD[event.state]}${late ? ' · 지남' : ''}`), top, marks); return card;
   }
   function renderSlots() { // Buffer free plan: 10 waiting posts per channel — show the fullest one
     const used = Math.max(0, ...PUBLISH.map(([key]) => rows.filter(row => row[key + 'Status'] === '예약됨').length));
@@ -379,8 +392,10 @@
     $('calRange').textContent = `${start.getMonth() + 1}월 ${start.getDate()}일 – ${end.getMonth() !== start.getMonth() ? `${end.getMonth() + 1}월 ` : ''}${end.getDate()}일`;
     $('weekGrid').replaceChildren(...DOW.map((name, i) => {
       const date = addDays(start, i); const day = dayKey(date); const items = eventsOn(list, day);
-      const column = element('div', `day${day < today() ? ' past' : ''}${day === today() ? ' today' : ''}`);
+      const clash = shortsOn(list, day).length > 1;
+      const column = element('div', `day${day < today() ? ' past' : ''}${day === today() ? ' today' : ''}${clash ? ' clash' : ''}`);
       const head = element('header'); head.append(element('span', '', name), element('b', '', String(date.getDate())));
+      if (clash) head.append(element('span', 'clash-tag', `${shortsOn(list, day).length}개 겹침`));
       const body = element('div', 'day-body'); body.append(...items.map(eventCard));
       if (!shortsOn(list, day).length && day >= today()) body.append(button('＋ 비어 있음', () => openPick(day), 'add'));
       column.append(head, body); return column;
@@ -395,6 +410,7 @@
       if (i % 7 === 0 && i >= 28 && !inMonth) break; // no row that is all next month
       const cell = button('', () => { selectedDay = day; renderCalendar(); }, `cell${inMonth ? '' : ' out'}${day < today() ? ' past' : ''}${day === today() ? ' today' : ''}${day === selectedDay ? ' sel' : ''}`);
       cell.append(element('span', 'd', date.getDate() === 1 ? `${date.getMonth() + 1}.1` : String(date.getDate())));
+      if (shortsOn(list, day).length > 1) { cell.classList.add('clash'); cell.append(element('span', 'clash-tag', '겹침')); }
       const items = eventsOn(list, day);
       for (const event of items.slice(0, 3)) { const mini = element('span', `mini ${event.long ? 'long ' : ''}${event.state}`); mini.append(event.long ? longThumb(event.long) : thumb(event.row), element('span', '', event.long ? epName(event.long.ep) : event.row.inpockNo ? `No.${event.row.inpockNo}` : event.row.productName), element('i')); cell.append(mini); }
       if (items.length > 3) cell.append(element('span', 'more', `+${items.length - 3}`));
@@ -579,6 +595,12 @@
     const items = [];
     const add = (text, ...actions) => { const line = element('div', 'trow'); line.append(element('span', '', text), ...actions); items.push(line); };
     const tick = (row, key) => button('체크', () => { openDetail(row); showTab(key); });
+    // v3.14.0: 「예정일」 tomorrow or sooner (or gone by) with nothing scheduled yet — on top, oldest first: the owner looks every morning.
+    const soon = dayKey(addDays(new Date(), 1));
+    for (const row of rows.filter(row => planOf(row) && planOf(row) <= soon).sort((a, b) => planOf(a).localeCompare(planOf(b)))) {
+      const plan = planOf(row);
+      add(`${row.inpockNo ? `No.${row.inpockNo}` : row.productName} ${plan < today() ? `예정일(${shortDate(plan)}) 지남` : plan === today() ? '오늘 예정' : `내일(${shortDate(plan)}) 예정`} — 아직 「게시」 안 걸었어요`, button('게시', () => openPublish(row), 'btn sm primary'));
+    }
     if (bufferLimitedAt) add(`Buffer 호출 한도에 걸려 ${bufferLimitedAt.slice(11)}부터 결과 받기를 쉬는 중 — 올라간 기록이 늦게 채워져요`, link('Buffer ↗', 'https://publish.buffer.com', 'btn sm'));
     else if (metricsError) { // the line above already says why while Buffer rests
       add(`Buffer 지표를 못 받았어요 (${shortDate(metricsError.at)}${metricsError.total ? ` · ${metricsError.total}곳 중 ${metricsError.missed}곳` : ''}) — 조회수가 늦게 채워져요`);
@@ -652,6 +674,7 @@
     $('sidePage').textContent = https(row.sourceUrl) ? row.sourceUrl.replace(/^https:\/\//, '') : '—'; $('sidePage').href = https(row.sourceUrl) ? row.sourceUrl : '#';
     $('sideAffiliate').textContent = row.affiliateUrl || '—';
     $('sidePublish').hidden = !openToPublish(row);
+    $('planRow').hidden = outYet(row); planNote(); // v3.14.0: 예정일 matters only until something goes out
     const at = Object.values(metricsOf(row).at || {}).sort().pop(); $('metricsAt').textContent = at ? '· 지표 ' + shortDate(at) + ' 기준' : '';
     $('places').replaceChildren(...placesOf(row).flatMap(([key, name]) => placeRow(row, key, name)));
     // v3.4.0: the Instagram format, while nothing has gone (or is scheduled) to Instagram.
@@ -662,6 +685,13 @@
     const allUp = publishOf(row).every(([key]) => settledPlace(row[key + 'Status']));
     $('detailVideo').textContent = row.videoUrl ? `게시할 영상 있음 · ${row.videoDate} 올림` : allUp ? '영상은 다 올라가서 지웠어요' : '게시할 영상 없음 — 루미에게 「영상 올려줘」';
   }
+  // v3.14.0: under the ✎ 예정일 box — another product the same day (one short a day), or what an empty box means.
+  function planNote() {
+    const day = $('d-planDate').value; const others = day ? takenOn(day, current.id) : [];
+    $('planNote').className = `plan-note${others.length ? ' warn' : ''}`;
+    $('planNote').textContent = !day ? '비워 두면 「게시」가 다음 빈 날을 골라요' : others.length ? `같은 날 ${others.map(row => row.inpockNo ? `No.${row.inpockNo}` : row.productName).join(' · ')}도 있어요` : `${postTime()}에 올릴 예정 · 저장하면 목록 · 캘린더에 보여요`;
+  }
+  $('d-planDate').addEventListener('input', planNote);
   // v3.9.0: ▶ on the ✎ cover plays the video waiting to be posted right there — the cover and the inpock image make way for it.
   // Once every place is up the server deletes the video, 「영상 주소」 empties and the ▶ goes; the 「올린 곳」 links stay.
   function stopSideVideo() {
@@ -795,12 +825,17 @@
     // place scheduled ahead keeps that time, so a retried place goes out with the rest. From the calendar: that day at POST_TIME.
     const ahead = when => when > Date.now() + 2 * 60000;
     const own = PUBLISH.map(([key]) => row[key + 'Status'] === '예약됨' ? new Date((row[key + 'Date'] || '').replace(' ', 'T')) : null).filter(when => when && ahead(when)).sort((a, b) => a - b)[0];
+    // v3.14.0: other products' 예정일 count as taken days too, and this product's own 예정일 comes first while it is still ahead.
     const used = rows.flatMap(other => PLATFORMS.filter(([key]) => ['예약됨', '업로드완료'].includes(other[key + 'Status'])).map(([key]) => (other[key + 'Date'] || '').slice(0, 10)));
-    const last = [...used, (row.createdAt || '').slice(0, 10)].filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day)).sort().at(-1);
-    let at = own;
+    const plans = rows.filter(other => other.id !== row.id).map(planOf).filter(Boolean);
+    const last = [...used, ...plans, (row.createdAt || '').slice(0, 10)].filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day)).sort().at(-1);
+    const plan = planOf(row); const planAt = plan && new Date(`${plan}T${postTime()}`);
+    let at = own || (planAt && ahead(planAt) ? planAt : null);
     if (!at) { at = last ? new Date(`${last}T${postTime()}`) : new Date(); at.setDate(at.getDate() + 1); at.setHours(...postTime().split(':').map(Number), 0, 0); while (!ahead(at)) at.setDate(at.getDate() + 1); }
     const chosen = preset && new Date(`${preset.date}T${preset.time}`);
     const usePreset = chosen && chosen > Date.now() + 2 * 60000;
+    $('publishPlan').hidden = !plan || usePreset || !!own;
+    $('publishPlan').textContent = !plan ? '' : at === planAt ? `예정일(${monthDay(planAt)})로 골라 뒀어요` : `예정일(${monthDay(planAt)})이 지나서 다음 빈 날로 골랐어요`;
     $('publishDate').value = usePreset ? preset.date : at.toLocaleDateString('sv-SE'); $('publishTime').value = usePreset ? preset.time : at.toTimeString().slice(0, 5); $('publishCode').value = '';
     publishIg = igType(row);
     $('publishPlaces').replaceChildren(...PUBLISH.map(([key, name]) => {

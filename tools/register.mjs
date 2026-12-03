@@ -26,6 +26,7 @@
 //   node tools/register.mjs longform <EP> 칸=값 …        one EP's row in 「롱폼」: 제목 · 주제 · 단계 · 공개일 · 본편 · 쇼츠 · 썸네일 · 메모
 //                                                      (단계: 기획 · 대본 · 그림 · 대본컨펌 · 녹화 · 완성컨펌 · 예약 · 공개 — 띄어쓰기는 없어도 돼요)
 //   node tools/register.mjs longform-thumb <EP> <png>   the 1280×720 thumbnail on Cloudinary (hikary/longform/EP03) → that EP's 썸네일
+//   node tools/register.mjs plan <No.> <날짜> …          v3.14.0 (server 2.27.0): 게시 예정일 — 「plan 283 12-05 284 2026-12-06 285 -」 (- empties it)
 // Run "save" only after the owner confirms the content (「컨펌」, CLAUDE.md §2). It writes to the real sheet.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -217,6 +218,47 @@ export async function longformThumb(ep, file, send = request, put = cloudinary) 
   return { uploaded, saved: await send('longformSave', { ep: number, thumbUrl: uploaded.secure_url }) };
 }
 
+// v3.14.0 (server 2.27.0) 예정일: the day each product made in a batch is meant to go out — the web shows it in the list and the
+// calendar, and 「게시」 picks it. Pairs of No. and day: 「12-05」 is this year's (next year's once it is over 3 months gone, so
+// December can plan January), 「2026-12-05」 as is, 「-」 empties it. Every No. is checked before anything is saved.
+export function planPairs(args, now = new Date()) {
+  if (!args.length || args.length % 2) throw new Error('No.와 날짜를 짝지어 적어요 (예: plan 283 12-05 284 12-06 · 지우기는 plan 283 -).');
+  const today = now.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
+  const pairs = [];
+  for (let i = 0; i < args.length; i += 2) {
+    const no = String(args[i]).replace(/^No\./i, ''); let day = String(args[i + 1]);
+    if (!/^\d{1,6}$/.test(no)) throw new Error(`「${args[i]}」 — No.는 숫자예요.`);
+    if (pairs.some(pair => pair.no === no)) throw new Error(`No.${no}를 두 번 적었어요.`);
+    if (/^\d{1,2}-\d{1,2}$/.test(day)) {
+      const [m, d] = day.split('-').map(part => part.padStart(2, '0')); let year = Number(today.slice(0, 4));
+      if (`${year}-${m}-${d}` < new Date(Date.parse(today) - 92 * 864e5).toISOString().slice(0, 10)) year += 1;
+      day = `${year}-${m}-${d}`;
+    }
+    if (day === '-') day = '';
+    else if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || new Date(day + 'T00:00:00Z').toJSON()?.slice(0, 10) !== day) throw new Error(`「${args[i + 1]}」 — 날짜는 12-05나 2026-12-05로 적어요 (지우기는 -).`);
+    pairs.push({ no, day });
+  }
+  return pairs;
+}
+export async function plan(args, send = request, now = new Date()) {
+  const pairs = planPairs(args, now);
+  const entries = (await send('list')).entries;
+  const rows = pairs.map(({ no }) => {
+    const found = entries.filter(entry => entry.inpockNo === no);
+    if (found.length !== 1) throw new Error(found.length ? `No.${no}가 운영대장에 ${found.length}줄 있어요 — 웹 ✎ 창에서 고쳐요.` : `No.${no}를 운영대장에서 찾지 못했어요.`);
+    return found[0];
+  });
+  const out = row => ['youtube', 'instagram', 'tiktok'].some(key => ['예약됨', '업로드완료'].includes(row[key + 'Status'])); // = web outYet
+  const done = [];
+  for (const [i, { no, day }] of pairs.entries()) {
+    await send('save', { ...rows[i], planDate: day });
+    rows[i].planDate = day;
+    done.push({ no, day, name: rows[i].productName, out: out(rows[i]) });
+  }
+  for (const item of done) item.same = item.day ? entries.filter(entry => entry.inpockNo !== item.no && entry.planDate === item.day && !out(entry)).map(entry => 'No.' + entry.inpockNo) : [];
+  return done;
+}
+
 // One time: the owner's KakaoTalk 「나와의 채팅」 export (.txt) — every link with its message's time, the rest of the message as the memo.
 // ponytail: these are the common export shapes (PC 「[이름] [오후 3:20] 글」 under 「--- 2026년 11월 13일 목요일 ---」, phone
 // 「2026년 11월 13일 오후 3:20, 이름 : 글」 or 「2026. 11. 13. 오후 3:20, 이름 : 글」); match them to the real file when it comes.
@@ -310,11 +352,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (command === 'longform-thumb' && file && process.argv[4]) {
     const { uploaded, saved } = await longformThumb(file, process.argv[4]);
     console.log(`EP${saved.episode.ep} 썸네일: ${uploaded.secure_url}\n${uploaded.width}x${uploaded.height}`);
+  } else if (command === 'plan' && file) {
+    for (const item of await plan(process.argv.slice(3))) console.log(`No.${item.no} ${item.name}: ${item.day ? `예정 ${item.day}` : '예정일 지움'}${item.same.length ? ` · 같은 날 ${item.same.join(' · ')}도 있어요` : ''}${item.out && item.day ? ' (이미 예약·업로드돼 웹에는 안 보여요)' : ''}`);
   } else if (command === 'template-default') {
     const d = await defaults();
     console.log(`템플릿 ${d.template ? `${d.templateName} (${d.template})` : '없음'} · 인스타 ${d.instagramType} · 게시 ${d.publishTime}`);
   } else {
-    console.log('usage: node tools/register.mjs list [out.json] | save <entry.json> | link <coupang url> | requests | request <id> <대기|진행|완료> | request-add <coupang url> [상품명] | draft <요청 id> <contents/폴더> | video <entry.json> [mp4] | cover <entry.json> [png] | template <id> <image|clip.mp4> | template-default | studies [all] | study <S12|id> <결과.md|상태|말머리> [상태] | study-import <카톡.txt> [--save] | longforms | longform <EP> 칸=값 … | longform-thumb <EP> <png>');
+    console.log('usage: node tools/register.mjs list [out.json] | save <entry.json> | link <coupang url> | requests | request <id> <대기|진행|완료> | request-add <coupang url> [상품명] | draft <요청 id> <contents/폴더> | video <entry.json> [mp4] | cover <entry.json> [png] | template <id> <image|clip.mp4> | template-default | studies [all] | study <S12|id> <결과.md|상태|말머리> [상태] | study-import <카톡.txt> [--save] | longforms | longform <EP> 칸=값 … | longform-thumb <EP> <png> | plan <No.> <날짜|-> …');
     process.exitCode = 1;
   }
 }

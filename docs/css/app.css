@@ -918,3 +918,23 @@ a.cut:hover{outline:1px solid var(--line2)}
   .ep-thumb .thumb{width:100%;height:auto;aspect-ratio:16/9}
   .cuts{grid-template-columns:repeat(6,minmax(0,1fr))}
 }
+
+/* v3.14.0: 「예정일」 — dashed blue for a plan (orange stays 예약), red once the day has gone by. */
+.chip.plan{border-style:dashed;border-color:#8cc8ff;color:#8cc8ff}
+.chip.plan.late,.ev.plan.late .t{border-color:var(--err);color:var(--err)}
+.ev.plan{border-style:dashed;border-color:#8cc8ff;background:transparent}
+.ev.plan.late{border-color:var(--err)}
+.ev.plan .t{color:#8cc8ff}
+.ev .pfs small{font-size:10.5px;font-weight:700}
+.ev .pfs small.ok{color:var(--ok)}.ev .pfs small.none{color:var(--err)}
+.mini.plan{background:transparent;border:1px dashed #8cc8ff;color:#8cc8ff}
+.mini.plan i{background:#8cc8ff}
+.clash-tag{margin-left:auto;font-size:10.5px;font-weight:700;color:var(--err);border:1px solid var(--err);border-radius:999px;padding:0 7px;white-space:nowrap}
+.cell .clash-tag{position:absolute;top:6px;right:6px;margin:0}
+.cell{position:relative}
+.day.clash header{background:rgba(255,92,77,.08)}
+.plan-v{flex-wrap:wrap}
+.plan-v input{width:auto;padding:6px 10px;font-size:13px}
+.kv .v .plan-note{white-space:normal;font-size:11.5px;color:var(--muted);flex-basis:100%}
+.kv .v .plan-note.warn{color:var(--err)}
+.plan-hint{margin:8px 0 4px;font-size:12px;color:#8cc8ff}

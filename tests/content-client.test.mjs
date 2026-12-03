@@ -165,7 +165,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.13\.1"><\/script><script src="js\/app\.js\?v=3\.13\.1">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.14\.0"><\/script><script src="js\/app\.js\?v=3\.14\.0">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -253,4 +253,27 @@ test('v3.12.0 등록 도구 longform:칸=값을 한국어 칸 이름으로 받�
   const sent = []; const put = async (file, kind, id) => ({ secure_url: `https://res.cloudinary.com/demo/image/upload/v1/${id}.png`, width: 1280, height: 720, kind, file });
   const done = await longformThumb('3', 'thumb.png', async (action, payload) => { sent.push([action, payload]); return { episode: { ep: 3, thumbUrl: payload.thumbUrl } }; }, put);
   assert.deepEqual(sent, [['longformSave', { ep: 3, thumbUrl: 'https://res.cloudinary.com/demo/image/upload/v1/hikary/longform/EP03.png' }]]); assert.equal(done.uploaded.kind, 'image');
+});
+test('v3.14.0 등록 도구 plan: No.와 날짜를 짝지어(12-05 · 2026-12-05 · -) 모두 찾은 뒤에 저장하고, 같은 날 상품을 알려 준다', async () => {
+  const { planPairs, plan } = await import('../tools/register.mjs');
+  const now = new Date('2026-12-03T10:00:00+09:00');
+  assert.deepEqual(planPairs(['283', '12-05', 'No.284', '2026-12-06', '285', '-', '286', '1-5'], now), [{ no: '283', day: '2026-12-05' }, { no: '284', day: '2026-12-06' }, { no: '285', day: '' }, { no: '286', day: '2027-01-05' }]);
+  for (const bad of [[], ['283'], ['283', '13-01'], ['283', '2026-02-30'], ['283', '내일'], ['No', '12-05'], ['283', '12-05', '283', '12-06']]) assert.throws(() => planPairs(bad, now), undefined, bad.join(' '));
+  const row = (no, extra = {}) => ({ id: 'id' + no, inpockNo: String(no), productName: '상품 ' + no, revision: 'r' + no, planDate: '', youtubeStatus: '미업로드', instagramStatus: '미업로드', tiktokStatus: '미업로드', ...extra });
+  const entries = [row(282, { planDate: '2026-12-05' }), row(283), row(284), row(280, { planDate: '2026-12-05', youtubeStatus: '예약됨' })];
+  const sent = []; const send = async (action, payload) => { sent.push([action, payload]); return action === 'list' ? { entries } : { id: payload.id, revision: 'new' }; };
+  const done = await plan(['283', '12-05', '284', '-'], send, now);
+  assert.deepEqual(sent.map(([action, payload]) => [action, payload?.id, payload?.planDate, payload?.revision]), [['list', undefined, undefined, undefined], ['save', 'id283', '2026-12-05', 'r283'], ['save', 'id284', '', 'r284']]);
+  assert.deepEqual(done.map(item => [item.no, item.day, item.same]), [['283', '2026-12-05', ['No.282']], ['284', '', []]], '예약이 걸린 No.280은 같은 날로 세지 않는다');
+  sent.length = 0;
+  await assert.rejects(plan(['283', '12-05', '999', '12-06'], send, now), /No\.999를 운영대장에서 찾지 못했어요/);
+  assert.deepEqual(sent.map(([action]) => action), ['list'], '하나라도 못 찾으면 아무것도 저장하지 않는다');
+});
+test('v3.14.0 웹 예정일: ✎ 칸이 저장되고, 예약·업로드가 시작되면 무시하며, 할 일의 예정 줄은 맨 위에 온다', () => {
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8'), html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<input id="d-planDate" type="date"/); assert.match(html, /<p id="publishPlan"/);
+  assert.match(app, /const TEXT_KEYS = \[[^\]]*'planDate'\]/);
+  assert.match(app, /const planOf = row => \/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(row\.planDate \|\| ''\) && !outYet\(row\)/);
+  const todo = app.slice(app.indexOf('function todoItems()'));
+  assert.ok(todo.indexOf('planOf(row) <= soon') > 0 && todo.indexOf('planOf(row) <= soon') < todo.indexOf('if (bufferLimitedAt)'), '예정 줄이 Buffer · Cloudinary 줄보다 먼저');
 });
