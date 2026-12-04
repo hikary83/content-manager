@@ -191,7 +191,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.15\.1"><\/script><script src="js\/app\.js\?v=3\.15\.1">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.15\.2"><\/script><script src="js\/app\.js\?v=3\.15\.2">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -303,7 +303,7 @@ test('v3.14.0 웹 예정일: ✎ 칸이 저장되고, 예약·업로드가 시�
   const todo = app.slice(app.indexOf('function todoItems()'));
   assert.ok(todo.indexOf('planOf(row) <= soon') > 0 && todo.indexOf('planOf(row) <= soon') < todo.indexOf('if (bufferLimitedAt)'), '예정 줄이 Buffer · Cloudinary 줄보다 먼저');
 });
-test('v3.15.0 목록 정렬: 처음은 등록순(최근 등록 위) · 「콘텐츠」(No.) · 「게시·예약」(그 칸 날짜) 머리글 ▼▲ · 「등록순」으로 돌아옴, 빈 값은 맨 아래, 1쪽으로, 기억 안 함, 요청 줄은 그대로 맨 위', () => {
+test('v3.15.0 · v3.15.2 목록 정렬: 처음은 날짜 순 ▼ · 날짜 없는 줄은 어느 쪽이든 맨 위(최근 등록 먼저) · 「콘텐츠」(No.) ▼▲ · 「등록순」 · No. 없음은 맨 아래 · 1쪽으로 · 기억 안 함 · 요청 줄은 그대로 맨 위', () => {
   const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8'), html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
   assert.match(html, /<div id="entriesHead" class="tr th"><span class="sort-cell"><button type="button" class="sort" data-sort="no">.*?<\/button><button type="button" class="sort reg" data-sort="reg">등록순<\/button><\/span>/);
   assert.match(html, /<button type="button" class="sort" data-sort="when"><span class="lg">게시·예약<\/span><span class="sm">날짜 순<\/span>/);
@@ -311,12 +311,12 @@ test('v3.15.0 목록 정렬: 처음은 등록순(최근 등록 위) · 「콘텐
   const src = app.slice(app.indexOf('const sortOrder ='), app.indexOf('for (const head of $(\'entriesHead\')'));
   const sorter = (key, dir) => new Function('listSort', 'whenOf', 'noOf', `${src}; return byListSort;`)({ key, dir }, row => row.when || '', row => row.no ?? null);
   const run = (key, dir, list) => list.slice().sort(sorter(key, dir)).map(row => row.id);
-  const list = [{ id: 'a', no: 281, when: '2026-12-08 07:55' }, { id: 'b', no: 286, when: '2026-12-13 07:55' }, { id: 'c', no: 287, when: '2026-12-14 07:55' }, { id: 'd', no: 290, when: '' }, { id: 'e', no: null, when: '2026-11-01' }, { id: 'f', no: 282, when: '2026-12-08 07:55' }];
-  assert.deepEqual(run('when', -1, list), ['c', 'b', 'f', 'a', 'e', 'd'], '늦은 날짜부터 · 같은 날은 큰 No. · 날짜 없음은 맨 아래');
-  assert.deepEqual(run('when', 1, list), ['e', 'a', 'f', 'b', 'c', 'd'], '거꾸로 해도 날짜 없음은 맨 아래');
-  assert.deepEqual(run('no', -1, list), ['d', 'c', 'b', 'f', 'a', 'e']); assert.deepEqual(run('no', 1, list), ['a', 'f', 'b', 'c', 'd', 'e'], 'No. 없음은 늘 맨 아래');
-  assert.deepEqual(run('reg', -1, list), ['a', 'b', 'c', 'd', 'e', 'f'], '등록순 = 서버가 준 순서 그대로 (최근 등록이 위)');
-  assert.match(app, /let listSort = \{ key: 'reg', dir: -1 \};/, '열 때마다 등록순');
+  const list = [{ id: 'a', no: 281, when: '2026-12-08 07:55' }, { id: 'b', no: 286, when: '2026-12-13 07:55' }, { id: 'c', no: 287, when: '2026-12-14 07:55' }, { id: 'd', no: 290, when: '' }, { id: 'e', no: null, when: '2026-11-01' }, { id: 'f', no: 282, when: '2026-12-08 07:55' }, { id: 'g', no: 300, when: '' }];
+  assert.deepEqual(run('when', -1, list), ['d', 'g', 'c', 'b', 'f', 'a', 'e'], '날짜 없음(최근 등록 먼저) → 늦은 날짜부터 · 같은 날은 큰 No.');
+  assert.deepEqual(run('when', 1, list), ['d', 'g', 'e', 'a', 'f', 'b', 'c'], '거꾸로 해도 날짜 없음은 맨 위');
+  assert.deepEqual(run('no', -1, list), ['g', 'd', 'c', 'b', 'f', 'a', 'e']); assert.deepEqual(run('no', 1, list), ['a', 'f', 'b', 'c', 'd', 'g', 'e'], 'No. 없음은 늘 맨 아래');
+  assert.deepEqual(run('reg', -1, list), ['a', 'b', 'c', 'd', 'e', 'f', 'g'], '등록순 = 서버가 준 순서 그대로 (최근 등록이 위)');
+  assert.match(app, /let listSort = \{ key: 'when', dir: -1 \};/, '열 때마다 날짜 순 ▼');
   assert.doesNotMatch(app, /hikary-content-sort/, '고른 정렬은 기억하지 않는다');
   assert.match(app, /const whenOf = row => scheduledOf\(row\) \|\| \(planOf\(row\) && `\$\{planOf\(row\)\} \$\{postTime\(\)\}`\) \|\| lastPosted\(row\);/);
   assert.match(app, /const scheduled = scheduledOf\(row\);/, '칸에 보이는 날짜와 같은 규칙');

@@ -252,22 +252,24 @@
     '다 올림': settled
   };
   // v3.15.0: the 「콘텐츠」 and 「게시·예약」 headers sort the list (사람: "목록에 정렬기능 넣자.. 헷갈리네..;; 게시,예약은 날짜기준", 2026-12-04).
-  // The list opens in 등록순 — the server order, latest registered on top — so a row added without a No. or a date is on page 1
-  // (사람: "최초 정렬은 등록순으로 하자.. 안그럼 리스트업으로 뽑아둔거는 젤 밑에 있어서 볼수가 없을듯" — replaces v3.9.1's No. order).
-  // 콘텐츠 = inpock No. 게시·예약 = the date that cell shows: the earliest 예약, else the 예정일 at 「게시 기본 시각」, else the last post.
-  // The sorted header clicks between ▼ (large / late on top) and ▲; the other header starts at ▼; 「등록순」 goes back. Rows without
-  // a No. or a date stay at the bottom both ways; a tie goes by No. the same way, then registration order (the sort is stable).
-  // Not remembered: every visit starts in 등록순. Request rows stay on top of page 1 whatever the sort.
-  let listSort = { key: 'reg', dir: -1 };
+  // v3.15.2: the list opens in 날짜 순 ▼, and a row without a date (미정) is on top of it either way, latest registered first
+  // (사람: "우리 정렬 초기값을 최신 날짜로 하는건 어떨까? 미정은 지금처럼 최상단으로 하고..." — v3.15.0 opened in 등록순 so such rows
+  // were not lost at the bottom). 콘텐츠 = inpock No. 게시·예약 = the date that cell shows: the earliest 예약, else the 예정일 at
+  // 「게시 기본 시각」, else the last post. 등록순 = the server order, latest registered on top. The sorted header clicks between ▼ (large /
+  // late on top) and ▲; the other header starts at ▼; 「등록순」 is a button of its own. No. 순 keeps rows without a No. at the bottom;
+  // a date tie goes by No. the same way, then registration order (the sort is stable). Not remembered: every visit starts in 날짜 순.
+  // Request rows stay on top of page 1 whatever the sort.
+  let listSort = { key: 'when', dir: -1 };
   const scheduledOf = row => PLATFORMS.filter(([key]) => row[key + 'Status'] === '예약됨').map(([key]) => row[key + 'Date']).filter(Boolean).sort()[0] || '';
   const whenOf = row => scheduledOf(row) || (planOf(row) && `${planOf(row)} ${postTime()}`) || lastPosted(row);
   const noOf = row => /^\d+$/.test(row.inpockNo || '') ? Number(row.inpockNo) : null;
-  const sortOrder = (x, y) => x === y ? 0 : x === null ? 2 : y === null ? -2 : x < y ? -1 : 1; // ±2: empty, bottom either way
+  const sortOrder = (x, y) => x === y ? 0 : x === null ? 2 : y === null ? -2 : x < y ? -1 : 1; // ±2: no No., bottom either way
   function byListSort(a, b) {
     if (listSort.key === 'reg') return 0;
-    const first = sortOrder(listSort.key === 'when' ? whenOf(a) || null : noOf(a), listSort.key === 'when' ? whenOf(b) || null : noOf(b));
-    const tie = listSort.key === 'when' && !first ? sortOrder(noOf(a), noOf(b)) : 0;
-    const pick = first || tie; return Math.abs(pick) === 2 ? pick : pick * listSort.dir;
+    const when = listSort.key === 'when', x = when ? whenOf(a) || null : noOf(a), y = when ? whenOf(b) || null : noOf(b);
+    if (when && (x === null || y === null)) return x === y ? 0 : x === null ? -1 : 1; // 미정 on top either way, in registration order
+    const pick = sortOrder(x, y) || (when ? sortOrder(noOf(a), noOf(b)) : 0);
+    return Math.abs(pick) === 2 ? pick : pick * listSort.dir;
   }
   for (const head of $('entriesHead').querySelectorAll('.sort')) head.onclick = () => {
     listSort = { key: head.dataset.sort, dir: listSort.key === head.dataset.sort && head.dataset.sort !== 'reg' ? -listSort.dir : -1 };
@@ -280,7 +282,7 @@
     const shown = rows.filter(row => FILTERS[filter](row) && `${row.productName} ${row.category} No.${row.inpockNo}`.toLowerCase().includes(query)).sort(byListSort);
     for (const head of $('entriesHead').querySelectorAll('.sort')) {
       const on = head.dataset.sort === listSort.key; head.classList.toggle('on', on);
-      if (head.dataset.sort === 'reg') { head.title = '최근에 등록한 것부터 (처음 열 때)'; continue; }
+      if (head.dataset.sort === 'reg') { head.title = '최근에 등록한 것부터'; continue; }
       head.querySelector('i').textContent = on ? (listSort.dir < 0 ? '▼' : '▲') : '';
       head.title = on ? `${{ no: ['큰 No.', '작은 No.'], when: ['늦은 날짜', '이른 날짜'] }[listSort.key][listSort.dir < 0 ? 0 : 1]}부터 — 누르면 거꾸로` : '누르면 이 칸으로 정렬';
     }
