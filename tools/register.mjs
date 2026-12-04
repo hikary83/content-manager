@@ -41,12 +41,29 @@ const envFile = fileURLToPath(new URL('../.env', import.meta.url));
 // v2.9.0 (server 2.7.0): the server needs a login. This tool sends the tool key from .env (HIKARY_TOOL_KEY) instead of a password.
 function toolKey() { try { process.loadEnvFile(envFile); } catch {} return process.env.HIKARY_TOOL_KEY?.trim() || ''; }
 
-export async function request(action, payload = {}) {
+// v3.15.1: Google sometimes never runs a call or never sends the answer back (2026-12-04 — a list stuck 300 s, a save answered 500
+// after 121 s; the script itself took 1–6 s). Each try waits 45 s; no answer, a 5xx or an unreadable page goes again, 3 tries.
+// Every call the tool makes lands once even if it arrives twice (save replays the same entry, a request for the same address is one
+// row, the rest overwrite, a link is kept 6 h) — except a 스터디 analysis, which answers on Slack each time, so it is not resent.
+export async function request(action, payload = {}, { tries = 3, wait = 45000, pause = 1000, fetcher = fetch } = {}) {
   const key = toolKey();
-  // Apps Script answers POST with a redirect to a GET result page; fetch follows it like the browser does.
-  const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload, requestId: randomUUID(), ...(key ? { token: key } : {}) }) });
+  const once = action === 'studyUpdate' && payload.result !== undefined;
+  const total = once ? 1 : tries;
+  const body = JSON.stringify({ action, payload, requestId: randomUUID(), ...(key ? { token: key } : {}) });
   let result;
-  try { result = await response.json(); } catch { throw new Error(`서버 응답을 읽지 못했어요 (${response.status}).`); }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // Apps Script answers POST with a redirect to a GET result page; fetch follows it like the browser does.
+      const response = await fetcher(apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, signal: AbortSignal.timeout(wait) });
+      if (response.status >= 500) throw new Error(`서버 오류 (${response.status})`);
+      try { result = await response.json(); } catch (error) { throw error.name === 'TimeoutError' ? error : new Error(`서버 응답을 읽지 못했어요 (${response.status})`); }
+      break;
+    } catch (error) {
+      if (attempt < total) { console.error(`서버 응답이 없어 다시 보내요 (${attempt + 1}/${total})`); await new Promise(done => setTimeout(done, pause)); continue; }
+      const why = error.name === 'TimeoutError' ? `서버가 ${wait / 1000}초 안에 답하지 않았어요` : error instanceof TypeError ? '서버에 닿지 못했어요' : error.message;
+      throw new Error(once ? `${why}. 스터디 분석은 다시 보내면 슬랙 댓글이 두 번 달려요 — 웹 「스터디」에서 저장됐는지 보고 다시 돌려 주세요.` : `${why} (${total}번 보냈어요). 잠시 뒤 다시 돌려 주세요.`);
+    }
+  }
   if (!result.ok) throw new Error(result.auth ? `${result.error} .env의 HIKARY_TOOL_KEY와 스크립트 속성 TOOL_KEY가 같은지 확인해주세요.` : result.error || '처리에 실패했어요.');
   return result.data;
 }

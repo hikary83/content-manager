@@ -1,6 +1,6 @@
 /* Public configuration only. Never put API keys in this file.
  * v2.9.0: the server needs a login. The session token lives in this browser only (localStorage when 「로그인 유지」, else sessionStorage). */
-window.HIKARY_CONFIG = Object.freeze({ version: '3.15.0', apiUrl: 'https://script.google.com/macros/s/AKfycbzN9mw2OKRKHdEYjUCqv3sYOsp5LPKRLhBP7yR_8pwfK3j1FKY-4eUc5hdG6FOLov1z/exec' });
+window.HIKARY_CONFIG = Object.freeze({ version: '3.15.1', apiUrl: 'https://script.google.com/macros/s/AKfycbzN9mw2OKRKHdEYjUCqv3sYOsp5LPKRLhBP7yR_8pwfK3j1FKY-4eUc5hdG6FOLov1z/exec' });
 
 window.HikaryApi = (() => {
   const endpoint = window.HIKARY_CONFIG.apiUrl;
@@ -11,21 +11,37 @@ window.HikaryApi = (() => {
   function keepToken(value, keep) {
     try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); if (value) (keep ? localStorage : sessionStorage).setItem(KEY, value); } catch {}
   }
+  // v3.15.1: Google sometimes never runs a call, or never sends its answer back — 2026-12-04, 6 of 16 reads stuck past 90 s while the
+  // script itself always took 1–6 s. Reads wait 20 s and go again, 3 tries (60 s at most, as before). Writes, 「게시」 and the Coupang
+  // calls still go once with 60 s, so nothing is done twice and no Coupang call is spent twice.
+  const READS = ['status', 'list', 'requests', 'studies', 'longforms', 'longform', 'longformDoc', 'sotong'];
+  const again = error => Object.assign(error, { again: true }); // no answer, a 5xx or an unreadable page: worth another try
+  async function send(action, payload, requestId, session, wait) {
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST', redirect: 'follow', credentials: 'omit',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, payload, requestId, ...(session ? { token: session } : {}) }),
+        signal: AbortSignal.timeout(wait)
+      });
+    } catch (error) { throw again(error); }
+    if (!response.ok) { const error = new Error(`서버 응답 오류 (${response.status})`); throw response.status >= 500 ? again(error) : error; }
+    try { return await response.json(); }
+    catch (error) { throw again(error.name === 'TimeoutError' ? error : new Error('웹앱 응답을 읽지 못했어요. 배포 주소와 접근 설정을 확인해주세요.')); }
+  }
   async function request(action, payload = {}) {
     const requestId = crypto.randomUUID();
     const startedAt = performance.now();
     const session = token();
+    const tries = READS.includes(action) ? 3 : 1;
     pending.add(requestId);
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST', redirect: 'follow', credentials: 'omit',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action, payload, requestId, ...(session ? { token: session } : {}) }),
-        signal: AbortSignal.timeout(60000)
-      });
-      if (!response.ok) throw new Error(`서버 응답 오류 (${response.status})`);
       let result;
-      try { result = await response.json(); } catch { throw new Error('웹앱 응답을 읽지 못했어요. 배포 주소와 접근 설정을 확인해주세요.'); }
+      for (let attempt = 1; ; attempt++) {
+        try { result = await send(action, payload, requestId, session, tries > 1 ? 20000 : 60000); break; }
+        catch (error) { if (!error.again || attempt >= tries) throw error; await new Promise(done => setTimeout(done, 1000)); }
+      }
       if (!result.ok) {
         const error = new Error(result.error || '처리에 실패했어요.');
         // The session ended (logged out elsewhere, 90 days unused): forget it and let the page show the login screen.

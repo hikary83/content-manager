@@ -6,10 +6,36 @@ import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {save,draft,shrinkVideo,defaults,requestAdd,template} from '../tools/register.mjs';
+import {save,draft,shrinkVideo,defaults,requestAdd,template,request} from '../tools/register.mjs';
 // Point the default endpoint at a test address so no test can reach the real server.
 const code = fs.readFileSync(new URL('../docs/js/config.js',import.meta.url),'utf8').replace(/apiUrl: '[^']*'/,"apiUrl: 'https://script.google.com/macros/s/test-default/exec'");
-function client(fetch) { const logs=[]; const window={}; const context=vm.createContext({window,fetch,crypto:{randomUUID},performance,AbortSignal,console:{info:(...values)=>logs.push(values)}});vm.runInContext(code,context);return {api:window.HikaryApi,logs}; }
+function client(fetch,signal=AbortSignal) { const logs=[]; const window={}; const context=vm.createContext({window,fetch,crypto:{randomUUID},performance,AbortSignal:signal,setTimeout,console:{info:(...values)=>logs.push(values)}});vm.runInContext(code,context);return {api:window.HikaryApi,logs}; }
+const timeoutError=()=>Object.assign(new Error('timeout'),{name:'TimeoutError'});
+test('v3.15.1 읽기 8개는 멈추면 20초씩 최대 3번 · 쓰기 · 게시 · 쿠팡은 60초 한 번 · 서버가 답한 실패는 다시 안 보냄',async()=>{
+  const waits=[],signal={timeout:ms=>{waits.push(ms);return AbortSignal.timeout(ms);}};let calls=0;
+  let env=client(async()=>++calls===1?Promise.reject(timeoutError()):{ok:true,json:async()=>({ok:true,data:{entries:[]}})},signal);
+  assert.deepEqual(await env.api.request('list'),{entries:[]},'첫 번째가 멈춰도 두 번째에 온다');assert.equal(calls,2);assert.deepEqual(waits,[20000,20000]);
+  calls=0;env=client(async()=>{calls++;return {ok:false,status:500};});
+  await assert.rejects(()=>env.api.request('status'),/서버 응답 오류 \(500\)/);assert.equal(calls,3,'500은 세 번까지');
+  for(const action of ['save','delete','publish','request','settingsUpdate','products','link','report']){
+    calls=0;waits.length=0;env=client(async()=>{calls++;throw timeoutError();},signal);
+    await assert.rejects(()=>env.api.request(action));assert.equal(calls,1,action+'는 한 번만');assert.deepEqual(waits,[60000]);
+  }
+  calls=0;env=client(async()=>{calls++;return {ok:true,json:async()=>({ok:false,error:'로그인이 필요해요.'})};});
+  await assert.rejects(()=>env.api.request('list'),/로그인이 필요해요/);assert.equal(calls,1,'서버가 답한 실패');
+  assert.match(code,/const READS = \['status', 'list', 'requests', 'studies', 'longforms', 'longform', 'longformDoc', 'sotong'\];/);
+});
+test('v3.15.1 등록 도구: 멈춤 · 500 · 읽을 수 없는 답은 45초씩 최대 3번 · 스터디 분석은 한 번만 · 서버가 답한 실패는 다시 안 보냄',async()=>{
+  const quiet=console.error;console.error=()=>{};
+  try{
+    let calls=0;const fetcher=async()=>++calls===1?Promise.reject(timeoutError()):{status:200,json:async()=>({ok:true,data:'ok'})};
+    assert.equal(await request('list',{},{fetcher,pause:0}),'ok');assert.equal(calls,2);
+    calls=0;await assert.rejects(()=>request('save',{id:'x'},{fetcher:async()=>{calls++;return {status:500,json:async()=>{throw new Error('html');}};},pause:0}),/서버 오류 \(500\) \(3번 보냈어요\)/);assert.equal(calls,3);
+    calls=0;await assert.rejects(()=>request('studyUpdate',{ids:['S1'],result:'분석'},{fetcher:async()=>{calls++;throw timeoutError();},pause:0}),/45초 안에 답하지 않았어요\. 스터디 분석은 다시 보내면 슬랙 댓글이 두 번/);assert.equal(calls,1);
+    calls=0;assert.equal(await request('studyUpdate',{ids:['S1'],status:'보류'},{fetcher,pause:0}),'ok','상태만 바꾸는 건 다시 보내도 된다');assert.equal(calls,2);
+    calls=0;await assert.rejects(()=>request('list',{},{fetcher:async()=>{calls++;return {status:200,json:async()=>({ok:false,error:'거절'})};},pause:0}),/거절/);assert.equal(calls,1);
+  }finally{console.error=quiet;}
+});
 test('API 요청은 기본 주소로 키·접속 코드 없이 요청 ID만 본문에 보낸다',async()=>{
   let request,target;const env=client(async(url,options)=>{target=url;request=options;return {ok:true,json:async()=>({ok:true,data:{version:'1.0.0'}})};});
   await env.api.request('status');const body=JSON.parse(request.body);
@@ -165,7 +191,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.15\.0"><\/script><script src="js\/app\.js\?v=3\.15\.0">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.15\.1"><\/script><script src="js\/app\.js\?v=3\.15\.1">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
