@@ -251,21 +251,46 @@
     오류: row => PLATFORMS.some(([key]) => row[key + 'Status'] === '오류'),
     '다 올림': settled
   };
+  // v3.15.0: the 「콘텐츠」 and 「게시·예약」 headers sort the list (사람: "목록에 정렬기능 넣자.. 헷갈리네..;; 게시,예약은 날짜기준", 2026-12-04).
+  // The list opens in 등록순 — the server order, latest registered on top — so a row added without a No. or a date is on page 1
+  // (사람: "최초 정렬은 등록순으로 하자.. 안그럼 리스트업으로 뽑아둔거는 젤 밑에 있어서 볼수가 없을듯" — replaces v3.9.1's No. order).
+  // 콘텐츠 = inpock No. 게시·예약 = the date that cell shows: the earliest 예약, else the 예정일 at 「게시 기본 시각」, else the last post.
+  // The sorted header clicks between ▼ (large / late on top) and ▲; the other header starts at ▼; 「등록순」 goes back. Rows without
+  // a No. or a date stay at the bottom both ways; a tie goes by No. the same way, then registration order (the sort is stable).
+  // Not remembered: every visit starts in 등록순. Request rows stay on top of page 1 whatever the sort.
+  let listSort = { key: 'reg', dir: -1 };
+  const scheduledOf = row => PLATFORMS.filter(([key]) => row[key + 'Status'] === '예약됨').map(([key]) => row[key + 'Date']).filter(Boolean).sort()[0] || '';
+  const whenOf = row => scheduledOf(row) || (planOf(row) && `${planOf(row)} ${postTime()}`) || lastPosted(row);
+  const noOf = row => /^\d+$/.test(row.inpockNo || '') ? Number(row.inpockNo) : null;
+  const sortOrder = (x, y) => x === y ? 0 : x === null ? 2 : y === null ? -2 : x < y ? -1 : 1; // ±2: empty, bottom either way
+  function byListSort(a, b) {
+    if (listSort.key === 'reg') return 0;
+    const first = sortOrder(listSort.key === 'when' ? whenOf(a) || null : noOf(a), listSort.key === 'when' ? whenOf(b) || null : noOf(b));
+    const tie = listSort.key === 'when' && !first ? sortOrder(noOf(a), noOf(b)) : 0;
+    const pick = first || tie; return Math.abs(pick) === 2 ? pick : pick * listSort.dir;
+  }
+  for (const head of $('entriesHead').querySelectorAll('.sort')) head.onclick = () => {
+    listSort = { key: head.dataset.sort, dir: listSort.key === head.dataset.sort && head.dataset.sort !== 'reg' ? -listSort.dir : -1 };
+    listPage = 0; renderList();
+  };
   function renderList() {
     const query = $('search').value.trim().toLowerCase();
     for (const node of $('filters').children) node.querySelector('b').textContent = node.dataset.filter === '요청' ? openRequests().length : rows.filter(FILTERS[node.dataset.filter]).length;
     const reqs = ['전체', '요청'].includes(filter) ? openRequests().filter(item => `${item.productName} ${item.sourceUrl}`.toLowerCase().includes(query)) : [];
-    // v3.9.1: largest inpock No. first (사람: "No. 순서로") — the server's order is registration order, which put 263·265·267 above 264·266.
-    // The sort is stable: a tie keeps registration order, and rows without a No. come after, in registration order too.
-    const no = row => /^\d+$/.test(row.inpockNo || '') ? Number(row.inpockNo) : -1;
-    const shown = rows.filter(row => FILTERS[filter](row) && `${row.productName} ${row.category} No.${row.inpockNo}`.toLowerCase().includes(query)).sort((a, b) => no(b) - no(a));
+    const shown = rows.filter(row => FILTERS[filter](row) && `${row.productName} ${row.category} No.${row.inpockNo}`.toLowerCase().includes(query)).sort(byListSort);
+    for (const head of $('entriesHead').querySelectorAll('.sort')) {
+      const on = head.dataset.sort === listSort.key; head.classList.toggle('on', on);
+      if (head.dataset.sort === 'reg') { head.title = '최근에 등록한 것부터 (처음 열 때)'; continue; }
+      head.querySelector('i').textContent = on ? (listSort.dir < 0 ? '▼' : '▲') : '';
+      head.title = on ? `${{ no: ['큰 No.', '작은 No.'], when: ['늦은 날짜', '이른 날짜'] }[listSort.key][listSort.dir < 0 ? 0 : 1]}부터 — 누르면 거꾸로` : '누르면 이 칸으로 정렬';
+    }
     const [page, at] = pageOf(shown, listPage, $('entriesFoot'), next => { listPage = next; renderList(); toListTop($('entries').parentElement); }); listPage = at;
     $('entries').replaceChildren(...(at === 0 ? reqs : []).map(requestRow), ...page.map(entryRow));
     if (!reqs.length && !shown.length) $('entries').append(emptyBox(rows.length ? '조건에 맞는 콘텐츠가 없어요.' : '아직 등록된 콘텐츠가 없어요.', rows.length ? '검색어나 보기를 바꿔 보세요.' : '「소재 찾기」에서 루미한테 요청하면 여기에 쌓여요.'));
   }
   function whenCell(row) {
     const box = element('div', 'when');
-    const scheduled = PLATFORMS.filter(([key]) => row[key + 'Status'] === '예약됨').map(([key]) => row[key + 'Date']).filter(Boolean).sort()[0];
+    const scheduled = scheduledOf(row); // the same three dates as whenOf, the 게시·예약 sort
     const done = posted(row); const last = lastPosted(row);
     const left = placesOf(row).filter(([key]) => !['업로드완료', '보류'].includes(row[key + 'Status'])).map(([, name]) => name);
     const errors = PLATFORMS.filter(([key]) => row[key + 'Status'] === '오류').length;
