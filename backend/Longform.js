@@ -55,7 +55,9 @@ function longformField_(key, value) {
   return text;
 }
 // { ep, title?, topic?, stage?, publishAt?, videoLink?, shortsLink?, thumbUrl?, memo?, revision? } — only the keys sent change.
-function saveLongform_(input) {
+// v2.28.0 onlyEmpty (the 10-minute 자동 채우기, never from the web or the tool): under the lock, a link that is no longer empty
+// stays, and 단계 moves only from 예약 or empty — what someone put since the trigger read the row wins.
+function saveLongform_(input, onlyEmpty) {
   var ep = longformEp_(input && input.ep); var changes = {};
   LONGFORM_KEYS.forEach(function(key) { if (key !== 'ep' && key !== 'updatedAt' && input[key] !== undefined) changes[key] = longformField_(key, input[key]); });
   if (!Object.keys(changes).length) throw userError_('바꿀 칸이 없어요.');
@@ -66,7 +68,10 @@ function saveLongform_(input) {
     var index = rows.findIndex(function(row) { return Number(row[0]) === ep; });
     var existing = index >= 0 ? longformRow_(rows[index]) : null;
     if (input.revision && (!existing || input.revision !== existing.revision)) throw userError_('다른 곳에서 이 편이 바뀌었어요. 새로고침한 뒤 다시 저장해주세요.');
-    var item = existing || { ep: ep }; Object.keys(changes).forEach(function(key) { item[key] = changes[key]; });
+    var item = existing || { ep: ep };
+    if (onlyEmpty) Object.keys(changes).forEach(function(key) { if (key === 'stage' ? ['', '예약'].indexOf(item.stage || '') < 0 : item[key]) delete changes[key]; });
+    if (!Object.keys(changes).length) return { episode: existing };
+    Object.keys(changes).forEach(function(key) { item[key] = changes[key]; });
     item.updatedAt = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm');
     // Text cells (a leading '), so Sheets keeps 「2026-12-05 08:00」 as written; a formula-looking memo stays text too.
     var output = LONGFORM_KEYS.map(function(key) { return key === 'ep' ? ep : "'" + String(item[key] || ''); });
@@ -312,7 +317,76 @@ function episodeYoutube_(sheet, youtube) {
   var pick = function(url) { var id = youtubeId_(url); return id ? (youtube.videos && youtube.videos[id]) || null : null; };
   return { video: pick(sheet.videoLink), shorts: pick(sheet.shortsLink) };
 }
-function youtubeHead_(youtube) { return { channel: youtube.channel || null, youtubeAt: youtube.at || '', youtubeError: youtube.error || '' }; }
+function youtubeHead_(youtube) {
+  var find = PropertiesService.getScriptProperties().getProperty(FIND_PROP) || ''; // v2.28.0: a failed 자동 채우기 shows where the numbers' trouble does
+  return { channel: youtube.channel || null, youtubeAt: youtube.at || '', youtubeError: [youtube.error, find && '공개 영상 자동 채우기 — ' + find].filter(Boolean).join(' · ') };
+}
+
+// ── v2.28.0 공개 뒤 자동 채우기 (사람 승인 "글케하고 … 반자동으로 하자" 2026-12-04 — "수동은 답이 아닌거 같고"): once an EP's 공개일
+// has passed, the 10-minute trigger (syncPublishing) reads the 말랑이 스토리 channel's public uploads with the same key and fills that
+// EP's empty 본편 · 쇼츠 링크, and moves 예약 → 공개 once its 본편 is public.
+// A video is an EP's when it went public within an hour of the 공개일 (EP01 · 02: 본편 and 쇼츠 both went out at 08:00:00–08:00:32), or
+// when its title holds the EP's 제목, or starts with the 제목's part before 「?」「—」… (EP01's 쇼츠 「소리가 하루 동안 사라진다면? 6시
+// 무대는 열릴까」) — and it is not older than an hour before the 공개일. 4 minutes or longer = 본편, up to 3 = 쇼츠 (shorts may be 3
+// minutes since 2024-10; ours are 30–50 s, 본편 5–10 min). Unsure means left empty — a wrong link is worse than an empty one (기획팀):
+// a video that fits two EPs, two 본편 or two 쇼츠 for one EP, a length in between, a video already linked to any EP.
+// Called only while an EP is up to 14 days past its 공개일 and still missing a link or 공개, so most runs call nothing; a run that
+// does spends 2 units (playlistItems + videos) of the day's 10,000. Scheduled and private videos are not seen with a key — no sign-in here.
+var FIND_PROP = 'LONGFORM_FIND', FIND_WINDOW_MS = 3600000, FIND_DAYS = 14;
+function longformMissing_(row, now) {
+  var at = kstTime_(row.publishAt);
+  return !!at && at <= now && now - at <= FIND_DAYS * 864e5 && (!row.videoLink || !row.shortsLink || ['', '예약'].indexOf(row.stage) >= 0);
+}
+function titleKey_(text) { return String(text || '').toLowerCase().replace(/[^0-9a-z가-힣]/g, ''); }
+function longformFits_(video, row) {
+  var at = kstTime_(row.publishAt);
+  if (!at || video.at < at - FIND_WINDOW_MS) return false;
+  if (Math.abs(video.at - at) <= FIND_WINDOW_MS) return true;
+  var title = titleKey_(video.title), whole = titleKey_(row.title), head = titleKey_(String(row.title || '').split(/[?!？！—–|:·,]/)[0]);
+  return (whole.length >= 6 && title.indexOf(whole) >= 0) || (head.length >= 6 && title.indexOf(head) === 0); // a short 제목 would be inside anything
+}
+function isoSeconds_(text) { var m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(text || ''); return m ? (Number(m[1]) || 0) * 3600 + (Number(m[2]) || 0) * 60 + (Number(m[3]) || 0) : 0; }
+// The channel's newest 50 uploads that a key can see, public ones only: { id, title, at (ms), kind: 'video' · 'shorts' · '' }.
+function malangUploads_(key) {
+  var ids = (youtubeGet_(key, 'playlistItems', { part: 'contentDetails', playlistId: 'UU' + MALANG_CHANNEL.slice(2), maxResults: 50 }).items || [])
+    .map(function(item) { return item.contentDetails && item.contentDetails.videoId; }).filter(Boolean);
+  if (!ids.length) return [];
+  return (youtubeGet_(key, 'videos', { part: 'snippet,contentDetails,status', id: ids.join(','), maxResults: 50 }).items || [])
+    .filter(function(item) { return item.status && item.status.privacyStatus === 'public'; })
+    .map(function(item) {
+      var seconds = isoSeconds_(item.contentDetails && item.contentDetails.duration);
+      return { id: item.id, title: item.snippet && item.snippet.title || '', at: Date.parse(item.snippet && item.snippet.publishedAt) || 0, kind: seconds >= 240 ? 'video' : seconds > 0 && seconds <= 180 ? 'shorts' : '' };
+    });
+}
+function syncLongform_(now) {
+  now = now || Date.now();
+  var rows = readLongformSheet_(); var due = rows.filter(function(row) { return longformMissing_(row, now); });
+  var props = PropertiesService.getScriptProperties(); var key = props.getProperty('YOUTUBE_API_KEY');
+  if (!due.length || !key) return [];
+  try {
+    var uploads = malangUploads_(key); var linked = {}, isPublic = {};
+    rows.forEach(function(row) { [row.videoLink, row.shortsLink].forEach(function(url) { var id = youtubeId_(url); if (id) linked[id] = true; }); });
+    uploads.forEach(function(video) { isPublic[video.id] = true; });
+    var free = uploads.filter(function(video) { return video.kind && !linked[video.id] && rows.filter(function(row) { return longformFits_(video, row); }).length === 1; });
+    var filled = [];
+    due.forEach(function(row) {
+      var one = function(kind) { var list = free.filter(function(video) { return video.kind === kind && longformFits_(video, row); }); return list.length === 1 ? list[0].id : ''; };
+      var fill = {}; var video = one('video'), shorts = one('shorts');
+      if (!row.videoLink && video) fill.videoLink = 'https://www.youtube.com/watch?v=' + video;
+      if (!row.shortsLink && shorts) fill.shortsLink = 'https://www.youtube.com/shorts/' + shorts;
+      if (['', '예약'].indexOf(row.stage) >= 0 && isPublic[youtubeId_(fill.videoLink || row.videoLink)]) fill.stage = '공개';
+      if (!Object.keys(fill).length) return;
+      fill.ep = row.ep; saveLongform_(fill, true); filled.push(row.ep);
+    });
+    props.deleteProperty(FIND_PROP);
+    if (filled.length) console.info('longform find: EP ' + filled.join(', '));
+    return filled;
+  } catch (error) {
+    var why = String(error && error.message || error).slice(0, 160);
+    props.setProperty(FIND_PROP, driveTime_(new Date(now)) + ' ' + why); console.info('longform find: ' + why);
+    return [];
+  }
+}
 
 // longforms → every episode (EP big first): the ledger row (sheet, or null) + the Drive summary (drive, or null).
 // The 소통 line is read fresh each time (one file listing per episode); documents and image counts come from the 10-minute cache.

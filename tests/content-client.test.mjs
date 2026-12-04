@@ -191,7 +191,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.15\.2"><\/script><script src="js\/app\.js\?v=3\.15\.2">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.16\.0"><\/script><script src="js\/app\.js\?v=3\.16\.0">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -279,6 +279,31 @@ test('v3.12.0 등록 도구 longform:칸=값을 한국어 칸 이름으로 받�
   const sent = []; const put = async (file, kind, id) => ({ secure_url: `https://res.cloudinary.com/demo/image/upload/v1/${id}.png`, width: 1280, height: 720, kind, file });
   const done = await longformThumb('3', 'thumb.png', async (action, payload) => { sent.push([action, payload]); return { episode: { ep: 3, thumbUrl: payload.thumbUrl } }; }, put);
   assert.deepEqual(sent, [['longformSave', { ep: 3, thumbUrl: 'https://res.cloudinary.com/demo/image/upload/v1/hikary/longform/EP03.png' }]]); assert.equal(done.uploaded.kind, 'image');
+});
+test('v3.16.0 등록 도구 longform-reserve: 단계=예약 · 공개일 · 최종본 폴더의 본편 썸네일(쇼츠 것 말고)을 한 번에, 썸네일이 없으면 단계 · 공개일만', async () => {
+  const { longformReserve } = await import('../tools/register.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hikary-final-'));
+  try {
+    for (const [dir, files] of [['EP03-난중일기', ['EP03-난중일기-썸네일.png', 'EP03-난중일기-쇼츠-썸네일.png', 'EP03-난중일기.mp4']], ['EP13-다른편', ['EP13-다른편-썸네일.png']], ['EP04-오전7시', ['EP04-오전7시-쇼츠-썸네일.png']]]) {
+      fs.mkdirSync(path.join(root, dir)); for (const name of files) fs.writeFileSync(path.join(root, dir, name), 'x');
+    }
+    const sent = [], put = async (file, kind, id) => { sent.push(['put', path.basename(file), kind, id]); return { secure_url: `https://res.cloudinary.com/demo/image/upload/v1/${id}.png` }; };
+    const send = async (action, payload) => { sent.push([action, payload]); return { episode: payload }; };
+    const three = await longformReserve('3', '2026-12-05 08:00', { send, put, root });
+    assert.equal(path.basename(three.file), 'EP03-난중일기-썸네일.png');
+    assert.deepEqual(sent, [['put', 'EP03-난중일기-썸네일.png', 'image', 'hikary/longform/EP03'], ['longformSave', { ep: 3, stage: '예약', publishAt: '2026-12-05 08:00', thumbUrl: 'https://res.cloudinary.com/demo/image/upload/v1/hikary/longform/EP03.png' }]]);
+    sent.length = 0; const four = await longformReserve('4', '2026-12-08 08:00', { send, put, root });
+    assert.equal(four.file, ''); assert.deepEqual(sent, [['longformSave', { ep: 4, stage: '예약', publishAt: '2026-12-08 08:00' }]], '쇼츠 썸네일만 있으면 못 찾음');
+    for (const bad of ['2026-12-05', '12-05 08:00', '2026-12-05 8:00', undefined]) await assert.rejects(longformReserve('3', bad, { send, put, root }), /날짜와 시각/, String(bad));
+    await assert.rejects(longformReserve('EP3', '2026-12-05 08:00', { send, put, root }), /EP 번호/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+test('v3.16.0 웹 예약 뱃지에 공개일: 「예약 12.05 08:00」, 공개일이 없거나 다른 단계면 그대로 · 목록과 EP 화면 둘 다', () => {
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8');
+  const stageText = new Function(`${app.slice(app.indexOf('const stageText ='), app.indexOf('function stageChip('))}; return stageText;`)();
+  assert.equal(stageText('예약', '2026-12-05 08:00'), '예약 12.05 08:00'); assert.equal(stageText('예약', '2026-12-05'), '예약 12.05');
+  assert.equal(stageText('예약', ''), '예약'); assert.equal(stageText('공개', '2026-12-05 08:00'), '공개'); assert.equal(stageText('녹화'), '녹화');
+  assert.match(app, /stageChip\(item\.sheet\?\.stage, item\.sheet\?\.publishAt\)/, '목록'); assert.match(app, /stageChip\(sheet\?\.stage, sheet\?\.publishAt\)/, 'EP 화면');
 });
 test('v3.14.0 등록 도구 plan: No.와 날짜를 짝지어(12-05 · 2026-12-05 · -) 모두 찾은 뒤에 저장하고, 같은 날 상품을 알려 준다', async () => {
   const { planPairs, plan } = await import('../tools/register.mjs');

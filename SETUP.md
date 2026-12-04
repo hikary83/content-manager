@@ -1,4 +1,4 @@
-# HIKARY 콘텐츠 관리 v3.15.2
+# HIKARY 콘텐츠 관리 v3.16.0
 
 2026-11-06 · GitHub Pages + Google Apps Script + Google Sheets. 콘텐츠는 Claude에서 만든다.
 
@@ -7,7 +7,7 @@
 - 작업 기준은 저장소 맨 위 [CLAUDE.md](CLAUDE.md)(지시서)입니다. 어느 PC에서든 Claude가 이 파일을 먼저 읽습니다.
 - `docs/`: 「기록」(업로드 관리)·「상품 찾기」 두 탭. Pages 설정은 `main` / `/docs`.
 - `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`) · `longforms` · `longform` · `sotong` · `longformDoc` · `longformSave`(v3.12.0, `backend/Longform.js` — 드라이브 읽기 전용, 「롱폼」 탭은 웹 정보 탭 · 등록 도구가 써요), 시간 트리거 `syncPublishing`. Gemini 동작은 되돌리기 대비로 남아 있습니다.
-- `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. 게시 예정일(`plan <No.> <날짜>`)은 v3.14.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
+- `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. 게시 예정일(`plan <No.> <날짜>`)은 v3.14.0. 롱폼 예약 한 줄(`longform-reserve <EP> "날짜 시각"`)은 v3.16.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
 - `scripts/preview-mock.mjs`: 가짜 데이터로 웹 확인 (http://127.0.0.1:4175/). `scripts/preview-content.mjs`: 실제 서버로 웹 확인 (http://127.0.0.1:4173/).
 - `scripts/reel/`: 사진 4장 + `video-job.json` → ffmpeg 무자막 MP4.
 - `contents/`: 만든 파일 보관 폴더. git에서 제외합니다(저장소가 공개).
@@ -15,6 +15,21 @@
 
 ## 최초 연결
 
+### v3.16.0 롱폼 공개 뒤 자동 채우기 · 예약 한 줄 (2026-12-04, 서버 2.28.0)
+
+- 사람: "수동은 답이 아닌거 같고" → "글케하고 / 예약뱃지 넣을때 날짜도 넣어줘 / 반자동으로 하자 / 내가 루미한테 예약날짜는 이야기하니깐ㅎ" (2026-12-04)
+- **서버 — 공개 뒤 자동**: 10분 트리거 `syncPublishing`이 맨 앞에서 `syncLongform_`(`backend/Longform.js`)을 돌려요.
+  - 공개일이 지난 지 14일 안이고 본편 · 쇼츠 링크가 비었거나 단계가 예약(또는 빈칸)인 EP가 있을 때만 유튜브를 불러요. 말랑이 채널 업로드 목록 + 영상 정보, 한 번에 2 unit이에요 (키는 지금 `YOUTUBE_API_KEY` 그대로).
+  - 공개 시각이 공개일 ±1시간이거나, 제목에 EP 제목이 들어 있거나 EP 제목의 「?」「—」 앞부분으로 시작하면 그 EP 영상으로 봐요 (공개일 1시간 전보다 옛 영상은 빼요). 4분 이상은 본편, 3분 이하는 쇼츠예요.
+  - 헷갈리면 비워 둬요: 두 EP에 맞는 영상, 한 EP에 본편 · 쇼츠가 둘, 3~4분짜리, 이미 다른 EP에 들어간 영상.
+  - 빈 칸만 채워요. 사람 · 도구가 넣은 링크는 그대로이고, 단계는 예약 · 빈칸일 때만 본편이 공개로 보이면 「공개」로 바꿔요.
+  - 예약 · 비공개 영상은 키로 안 보여서 손대지 않아요 (로그인은 이번 범위 밖).
+  - 실패하면 롱폼 목록 위 유튜브 알림에 「공개 영상 자동 채우기 — 이유」가 나오고, 다음에 되면 지워져요 (스크립트 속성 `LONGFORM_FIND`).
+- **웹**: 단계가 예약이면 뱃지가 「예약 12.05 08:00」이에요 (롱폼 목록 · EP 화면). 공개일이 없으면 「예약」.
+- **등록 도구**: `node tools/register.mjs longform-reserve 3 "2026-12-05 08:00"` — 단계=예약 · 공개일 · 썸네일을 한 번에 넣어요.
+  - 썸네일은 최종본 폴더 `D:\01.개인자료\@SNS Contents\@@말랑이스토리\EP03-*\EP03-*-썸네일.png`(쇼츠 것 말고)를 `longform-thumb`처럼 Cloudinary `hikary/longform/EP03`에 올려요.
+  - 못 찾으면(없거나 둘) 단계 · 공개일만 넣고 「썸네일 못 찾음」이라고 알려요.
+- 배포: 서버 코드만 바꿨고 새 스크립트 속성 · 트리거 · 권한은 없어요 (10분 트리거는 이미 있어요).
 ### v3.15.2 처음은 날짜 순 (2026-12-04, 웹만 — 서버 2.27.0 그대로)
 
 - 사람: "우리 정렬 초기값을 최신 날짜로 하는건 어떨까? 미정은 지금처럼 최상단으로 하고..." (2026-12-04)

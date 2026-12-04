@@ -1395,7 +1395,9 @@
   const dayName = at => { const date = new Date(at.slice(0, 10) + 'T00:00'); return isNaN(date) ? '' : DOW[date.getDay()]; };
   const publishText = at => at ? `${at.slice(5, 10)}(${dayName(at)})${at.length > 10 ? ' ' + at.slice(11, 16) : ''}` : '';
   function dday(at) { if (!at) return ''; const days = Math.round((new Date(at.slice(0, 10) + 'T00:00') - new Date(today() + 'T00:00')) / 864e5); return days > 0 ? `D-${days}` : days === 0 ? 'D-day' : ''; }
-  function stageChip(stage) { return stage ? element('span', `stage ${stageClass(stage)}`, stage) : element('span', 'dim', '—'); }
+  // v3.16.0: 「예약 12.05 08:00」 — the 공개일 rides on the 예약 chip (사람: "예약뱃지 넣을때 날짜도 넣어줘", 2026-12-04); no 공개일 → 「예약」.
+  const stageText = (stage, at = '') => stage === '예약' && at ? `예약 ${at.slice(5, 10).replace('-', '.')}${at.slice(10, 16)}` : stage;
+  function stageChip(stage, at) { return stage ? element('span', `stage ${stageClass(stage)}`, stageText(stage, at)) : element('span', 'dim', '—'); }
   // Whose turn (list · page · 할 일 · 보기 칩): the server's waiting — Lumi wrote last → 조이's answer, 조이 or HIKARY wrote last → Lumi's look —
   // but nobody once the episode is 예약 · 공개, and nobody while 소통 holds only 00 (the 소통 안내, not a request). v3.13.1, HIKARY님 "고쳐줘"
   // (2026-12-02): 공개된 EP02 with only 00_루미_소통-안내 showed 「조이 답변 기다리는 중」. Here, not on the server, so a 단계 tap counts at once.
@@ -1494,7 +1496,7 @@
       when.append(yt);
     }
     tr.append(ep, box, element('div', 'lf-stage'), element('div', 'lf-talk'), stuff, when);
-    tr.children[2].append(stageChip(item.sheet?.stage)); tr.children[3].append(talkLine(item.drive?.sotong, item.sheet?.stage));
+    tr.children[2].append(stageChip(item.sheet?.stage, item.sheet?.publishAt)); tr.children[3].append(talkLine(item.drive?.sotong, item.sheet?.stage));
     return tr;
   }
   function setLongFilter(next) { longFilter = next; longPage = 0; for (const node of $('longFilters').children) node.classList.toggle('on', node.dataset.filter === next); renderLong(); }
@@ -1535,7 +1537,7 @@
     const sheet = ep.page?.sheet ?? item.sheet; const drive = ep.page?.drive; const topic = drive?.topic || item.drive?.topic || sheet?.topic || '';
     $('epMeta').textContent = ['말랑이 스토리', epName(ep.no), topic].filter(Boolean).join(' · ');
     $('epTitle').textContent = sheet?.title || topic || epName(ep.no);
-    const line = $('epLine'); line.replaceChildren(stageChip(sheet?.stage));
+    const line = $('epLine'); line.replaceChildren(stageChip(sheet?.stage, sheet?.publishAt));
     if (sheet?.publishAt) line.append(element('span', '', `공개 ${publishText(sheet.publishAt)}${dday(sheet.publishAt) ? ' · ' + dday(sheet.publishAt) : ''}`)); else line.append(element('span', 'dim', '공개일 —'));
     if (drive?.checkedAt) line.append(element('span', 'dim', `드라이브 ${drive.checkedAt.slice(11)} 확인`));
     const folder = drive?.folderUrl || item.drive?.folderUrl || ''; $('epDrive').hidden = !folder; if (folder) $('epDrive').href = folder;

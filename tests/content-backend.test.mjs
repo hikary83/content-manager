@@ -1134,6 +1134,70 @@ test('v2.26.0 유튜브 주소에서 영상 ID: watch?v= · youtu.be · shorts �
   for (const [url, id] of [['https://www.youtube.com/watch?v=abcdefghijk&t=3s', 'abcdefghijk'], ['https://youtu.be/abcdefghijk?si=x', 'abcdefghijk'], ['https://youtube.com/shorts/abcdefghijk', 'abcdefghijk'],
     ['https://m.youtube.com/watch?feature=share&v=abcdefghijk', 'abcdefghijk'], ['https://youtu.be/short', ''], ['https://www.youtube.com/watch?v=abcdefghijkl', ''], ['', '']]) assert.equal(c.youtubeId_(url), id, url);
 });
+// v2.28.0 공개 뒤 자동 채우기: the channel's uploads behind a fake YouTube (made-up ids; titles and times shaped like EP01 · 02's).
+function fakeUploads(env, uploads) {
+  const calls = []; let fail = null;
+  env.context.UrlFetchApp = { fetch(url, options) {
+    const at = new URL(url); const path = at.pathname.split('/').pop(); calls.push(path);
+    assert.equal(options.headers['X-goog-api-key'], YT_KEY); assert.ok(!url.includes(YT_KEY));
+    const reply = body => ({ getResponseCode: () => fail ? 403 : 200, getContentText: () => JSON.stringify(fail ? { error: { message: fail } } : body) });
+    if (path === 'playlistItems') { assert.equal(at.searchParams.get('playlistId'), 'UUF0h5zdcpsJAx7m4wITKscA', '채널의 업로드 목록'); return reply({ items: uploads.map(v => ({ contentDetails: { videoId: v.id } })) }); }
+    const ids = at.searchParams.get('id').split(',');
+    return reply({ items: uploads.filter(v => ids.includes(v.id) && v.privacy !== 'gone').map(v => ({ id: v.id, snippet: { title: v.title, publishedAt: v.at }, contentDetails: { duration: v.dur }, status: { privacyStatus: v.privacy || 'public' } })) });
+  } };
+  return { calls, failWith: message => { fail = message; } };
+}
+const kst = text => new Date(text.replace(' ', 'T') + ':00+09:00').getTime();
+test('v2.28.0 공개 뒤 자동 채우기: 공개 시각 ±1시간이나 제목으로 EP를 맞춰 빈 본편 · 쇼츠 링크를 채우고 예약 → 공개, 이미 넣은 칸은 그대로', () => {
+  const { env, call } = longformEnv(); env.props.set('YOUTUBE_API_KEY', YT_KEY);
+  call('longformSave', { ep: 1, title: '소리가 하루 동안 사라진다면? 밴드 첫 무대는 열릴까', stage: '예약', publishAt: '2026-11-28 08:00' });
+  call('longformSave', { ep: 2, title: '땅속 125m에서 걸려 온 전화', stage: '예약', publishAt: '2026-12-01 08:00', videoLink: 'https://youtu.be/MOCKep02vvv' });
+  call('longformSave', { ep: 3, title: '난중일기가 도둑맞은 날', stage: '예약', publishAt: '2026-12-05 08:00' });
+  const yt = fakeUploads(env, [
+    { id: 'MOCKep01vid', title: '소리가 하루 동안 사라진다면? 밴드 첫 무대는 열릴까', at: '2026-11-27T23:00:00Z', dur: 'PT6M10S' },
+    { id: 'MOCKep01sho', title: '소리가 하루 동안 사라진다면? 6시 무대는 열릴까', at: '2026-11-27T23:00:23Z', dur: 'PT45S' },
+    { id: 'MOCKmid0000', title: '사이 길이', at: '2026-11-27T23:00:40Z', dur: 'PT3M30S' }, // 3~4분: 본편도 쇼츠도 아니라 버려요
+    { id: 'MOCKep02vvv', title: '땅속 125m에서 걸려 온 전화', at: '2026-11-30T23:00:32Z', dur: 'PT7M' },
+    { id: 'MOCKep02sho', title: '땅속 125m에서 걸려 온 전화 — 「저, 아직 살아 있어요」', at: '2026-12-01T03:00:00Z', dur: 'PT40S' }, // 4시간 뒤 · 제목으로
+    { id: 'MOCKold0000', title: '땅속 125m에서 걸려 온 전화 예고', at: '2026-11-01T03:00:00Z', dur: 'PT30S' }, // 공개일보다 한참 전
+    { id: 'MOCKpriv000', title: '난중일기가 도둑맞은 날', at: '2026-12-04T23:00:00Z', dur: 'PT8M', privacy: 'private' }]);
+  assert.deepEqual([...env.context.syncLongform_(kst('2026-12-01 13:00'))], [1, 2]);
+  assert.deepEqual(yt.calls, ['playlistItems', 'videos'], '한 번에 두 번만');
+  const byEp = Object.fromEntries(call('longforms', {}).data.episodes.filter(e => e.sheet).map(e => [e.ep, e.sheet]));
+  assert.equal(byEp[1].videoLink, 'https://www.youtube.com/watch?v=MOCKep01vid'); assert.equal(byEp[1].shortsLink, 'https://www.youtube.com/shorts/MOCKep01sho'); assert.equal(byEp[1].stage, '공개');
+  assert.equal(byEp[2].videoLink, 'https://youtu.be/MOCKep02vvv', '사람이 넣은 링크는 그대로'); assert.equal(byEp[2].shortsLink, 'https://www.youtube.com/shorts/MOCKep02sho'); assert.equal(byEp[2].stage, '공개', '넣어 둔 본편이 공개라 공개로');
+  assert.equal(byEp[3].stage, '예약'); assert.equal(byEp[3].videoLink, '', '공개일 전 · 비공개 영상은 손대지 않아요');
+  const before = yt.calls.length; env.context.syncLongform_(kst('2026-12-01 13:10'));
+  assert.equal(yt.calls.length, before, '채울 게 없으면 유튜브를 부르지 않아요 (EP03은 공개일 전)');
+  env.context.syncLongform_(kst('2026-12-05 08:10')); assert.equal(yt.calls.length, before + 2, 'EP03은 공개일이 지나면 봐요');
+  env.context.syncLongform_(kst('2026-12-05 08:20')); env.context.syncLongform_(kst('2026-12-19 07:59'));
+  assert.equal(yt.calls.length, before + 6, '못 찾으면 14일까지 매번 봐요');
+  env.context.syncLongform_(kst('2026-12-19 08:01')); assert.equal(yt.calls.length, before + 6, '14일이 지나면 그만 봐요');
+});
+test('v2.28.0 자동 채우기는 헷갈리면 비워 둔다 — 두 EP에 맞는 영상, 한 EP에 쇼츠 둘 · 다른 단계는 그대로, 실패는 롱폼 목록에 알린다', () => {
+  const { env, call } = longformEnv(); env.props.set('YOUTUBE_API_KEY', YT_KEY);
+  call('longformSave', { ep: 5, title: '가', stage: '예약', publishAt: '2026-12-02 08:00' });
+  call('longformSave', { ep: 6, title: '나', stage: '예약', publishAt: '2026-12-02 08:30' });
+  call('longformSave', { ep: 7, title: '다', stage: '완성 컨펌', publishAt: '2026-12-03 08:00' });
+  const yt = fakeUploads(env, [
+    { id: 'MOCKboth000', title: '어느 쪽', at: '2026-12-01T23:15:00Z', dur: 'PT6M' }, // 08:15 — EP05 · EP06 둘 다 1시간 안
+    { id: 'MOCKep07vid', title: '다', at: '2026-12-02T23:00:00Z', dur: 'PT9M' },
+    { id: 'MOCKep07s01', title: '쇼츠 하나', at: '2026-12-02T23:00:05Z', dur: 'PT50S' }, { id: 'MOCKep07s02', title: '쇼츠 둘', at: '2026-12-02T23:00:09Z', dur: 'PT35S' }]);
+  assert.deepEqual([...env.context.syncLongform_(kst('2026-12-03 09:00'))], [7]);
+  const byEp = Object.fromEntries(call('longforms', {}).data.episodes.filter(e => e.sheet).map(e => [e.ep, e.sheet]));
+  assert.equal(byEp[5].videoLink + byEp[6].videoLink, '', '두 EP에 맞는 영상은 어느 쪽에도 안 넣어요');
+  assert.equal(byEp[7].videoLink, 'https://www.youtube.com/watch?v=MOCKep07vid'); assert.equal(byEp[7].shortsLink, '', '쇼츠가 둘이면 비워요'); assert.equal(byEp[7].stage, '완성 컨펌', '예약 · 빈 단계만 공개로 바꿔요');
+  // A link that came in after the trigger read the row stays (the lock re-reads it).
+  call('longformSave', { ep: 5, videoLink: 'https://youtu.be/MOCKhuman00' });
+  env.context.saveLongform_({ ep: 5, videoLink: 'https://www.youtube.com/watch?v=MOCKboth000', stage: '공개' }, true);
+  const five = call('longform', { ep: 5 }).data.sheet; assert.equal(five.videoLink, 'https://youtu.be/MOCKhuman00'); assert.equal(five.stage, '공개');
+  yt.failWith('The request cannot be completed because you have exceeded your quota.');
+  assert.deepEqual([...env.context.syncLongform_(kst('2026-12-03 09:10'))], []);
+  assert.match(call('longforms', {}).data.youtubeError, /공개 영상 자동 채우기 — .*exceeded your quota/);
+  yt.failWith(null); env.context.syncLongform_(kst('2026-12-03 09:20'));
+  assert.doesNotMatch(call('longforms', {}).data.youtubeError, /자동 채우기/, '다음에 되면 알림도 지워요');
+  env.props.delete('YOUTUBE_API_KEY'); const calls = yt.calls.length; env.context.syncLongform_(kst('2026-12-03 09:30')); assert.equal(yt.calls.length, calls, '키가 없으면 안 불러요');
+});
 test('v2.25.0 2단계 웹 저장: 공개일은 날짜만 넣거나 빈 값으로 지울 수 있고, 보낸 칸 말고는 그대로', () => {
   const { call } = longformEnv();
   const first = call('longformSave', { ep: 3, stage: '그림', publishAt: '2026-12-05 08:00', memo: '루미 메모' }).data.episode;

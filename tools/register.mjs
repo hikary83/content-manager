@@ -26,6 +26,8 @@
 //   node tools/register.mjs longform <EP> 칸=값 …        one EP's row in 「롱폼」: 제목 · 주제 · 단계 · 공개일 · 본편 · 쇼츠 · 썸네일 · 메모
 //                                                      (단계: 기획 · 대본 · 그림 · 대본컨펌 · 녹화 · 완성컨펌 · 예약 · 공개 — 띄어쓰기는 없어도 돼요)
 //   node tools/register.mjs longform-thumb <EP> <png>   the 1280×720 thumbnail on Cloudinary (hikary/longform/EP03) → that EP's 썸네일
+//   node tools/register.mjs longform-reserve <EP> "2026-12-05 08:00"   v3.16.0: 예약 in one line — 단계=예약 · 공개일 · the 본편 썸네일 from the
+//                                                      final folder (EP03-*/EP03-*-썸네일.png). After 공개 the server fills the links itself (2.28.0).
 //   node tools/register.mjs plan <No.> <날짜> …          v3.14.0 (server 2.27.0): 게시 예정일 — 「plan 283 12-05 284 2026-12-06 285 -」 (- empties it)
 // Run "save" only after the owner confirms the content (「컨펌」, CLAUDE.md §2). It writes to the real sheet.
 import fs from 'node:fs';
@@ -234,6 +236,23 @@ export async function longformThumb(ep, file, send = request, put = cloudinary) 
   const uploaded = await put(file, 'image', `hikary/longform/EP${String(number).padStart(2, '0')}`);
   return { uploaded, saved: await send('longformSave', { ep: number, thumbUrl: uploaded.secure_url }) };
 }
+// v3.16.0 (server 2.28.0) 예약 한 줄 — HIKARY님이 예약 날짜를 말하면 단계=예약 · 공개일 · 썸네일을 한 번에 (사람: "반자동으로 하자 / 내가 루미한테
+// 예약날짜는 이야기하니깐", 2026-12-04). The thumbnail is the 본편 one in the final folder, 「EP03-난중일기/EP03-난중일기-썸네일.png」 —
+// not 「…-쇼츠-썸네일.png」. None (or two) → 단계 · 공개일 only, and the caller says 「썸네일 못 찾음」.
+export const LONGFORM_FINAL = 'D:/01.개인자료/@SNS Contents/@@말랑이스토리';
+export function longformThumbFile(ep, root = LONGFORM_FINAL) {
+  const tag = new RegExp(`^EP0*${Number(ep)}-`, 'i');
+  const folders = fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true }).filter(item => item.isDirectory() && tag.test(item.name)) : [];
+  const files = folders.flatMap(item => fs.readdirSync(path.join(root, item.name)).filter(name => tag.test(name) && /-썸네일\.png$/i.test(name) && !/쇼츠-썸네일\.png$/i.test(name)).map(name => path.join(root, item.name, name)));
+  return files.length === 1 ? files[0] : '';
+}
+export async function longformReserve(ep, at, { send = request, put = cloudinary, root = LONGFORM_FINAL } = {}) {
+  const payload = longformChanges(ep, ['단계=예약', `공개일=${at || ''}`]);
+  if (!/^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$/.test(payload.publishAt)) throw new Error('공개일은 "2026-12-05 08:00"처럼 날짜와 시각을 같이 적어요.');
+  const file = longformThumbFile(payload.ep, root);
+  if (file) payload.thumbUrl = (await put(file, 'image', `hikary/longform/EP${String(payload.ep).padStart(2, '0')}`)).secure_url;
+  return { file, saved: await send('longformSave', payload) };
+}
 
 // v3.14.0 (server 2.27.0) 예정일: the day each product made in a batch is meant to go out — the web shows it in the list and the
 // calendar, and 「게시」 picks it. Pairs of No. and day: 「12-05」 is this year's (next year's once it is over 3 months gone, so
@@ -362,6 +381,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         + `  · 그림 ${img ? `원본 ${count(img.originals)} 레이어 ${count(img.layers)}` : '—'}  · 시트 ${item.sheet ? '✓' : '✕'} 드라이브 ${d ? '✓' : '✕'}`);
     }
     if (data.driveError) console.log(`드라이브: ${data.driveError}`);
+    if (data.youtubeError) console.log(`유튜브: ${data.youtubeError}`);
     if (!data.episodes.length) console.log('편이 없어요.');
   } else if (command === 'longform' && file && process.argv[4]) {
     const { episode } = await request('longformSave', longformChanges(file, process.argv.slice(4)));
@@ -369,13 +389,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (command === 'longform-thumb' && file && process.argv[4]) {
     const { uploaded, saved } = await longformThumb(file, process.argv[4]);
     console.log(`EP${saved.episode.ep} 썸네일: ${uploaded.secure_url}\n${uploaded.width}x${uploaded.height}`);
+  } else if (command === 'longform-reserve' && file && process.argv[4]) {
+    const { file: thumb, saved } = await longformReserve(file, process.argv[4]); const e = saved.episode;
+    console.log(`EP${e.ep} ${e.stage} ${e.publishAt}${thumb ? ` · 썸네일 ${path.basename(thumb)}\n${e.thumbUrl}` : ` · 썸네일 못 찾음 — 최종본 폴더 EP${String(e.ep).padStart(2, '0')}-…에 「…-썸네일.png」(쇼츠 것 말고)가 하나 있어야 해요. 단계 · 공개일만 넣었어요.`}`);
   } else if (command === 'plan' && file) {
     for (const item of await plan(process.argv.slice(3))) console.log(`No.${item.no} ${item.name}: ${item.day ? `예정 ${item.day}` : '예정일 지움'}${item.same.length ? ` · 같은 날 ${item.same.join(' · ')}도 있어요` : ''}${item.out && item.day ? ' (이미 예약·업로드돼 웹에는 안 보여요)' : ''}`);
   } else if (command === 'template-default') {
     const d = await defaults();
     console.log(`템플릿 ${d.template ? `${d.templateName} (${d.template})` : '없음'} · 인스타 ${d.instagramType} · 게시 ${d.publishTime}`);
   } else {
-    console.log('usage: node tools/register.mjs list [out.json] | save <entry.json> | link <coupang url> | requests | request <id> <대기|진행|완료> | request-add <coupang url> [상품명] | draft <요청 id> <contents/폴더> | video <entry.json> [mp4] | cover <entry.json> [png] | template <id> <image|clip.mp4> | template-default | studies [all] | study <S12|id> <결과.md|상태|말머리> [상태] | study-import <카톡.txt> [--save] | longforms | longform <EP> 칸=값 … | longform-thumb <EP> <png> | plan <No.> <날짜|-> …');
+    console.log('usage: node tools/register.mjs list [out.json] | save <entry.json> | link <coupang url> | requests | request <id> <대기|진행|완료> | request-add <coupang url> [상품명] | draft <요청 id> <contents/폴더> | video <entry.json> [mp4] | cover <entry.json> [png] | template <id> <image|clip.mp4> | template-default | studies [all] | study <S12|id> <결과.md|상태|말머리> [상태] | study-import <카톡.txt> [--save] | longforms | longform <EP> 칸=값 … | longform-thumb <EP> <png> | longform-reserve <EP> "YYYY-MM-DD HH:mm" | plan <No.> <날짜|-> …');
     process.exitCode = 1;
   }
 }
