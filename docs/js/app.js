@@ -276,6 +276,7 @@
     listPage = 0; renderList();
   };
   function renderList() {
+    renderSlots();
     const query = $('search').value.trim().toLowerCase();
     for (const node of $('filters').children) node.querySelector('b').textContent = node.dataset.filter === '요청' ? openRequests().length : rows.filter(FILTERS[node.dataset.filter]).length;
     const reqs = ['전체', '요청'].includes(filter) ? openRequests().filter(item => `${item.productName} ${item.sourceUrl}`.toLowerCase().includes(query)) : [];
@@ -409,10 +410,12 @@
     if (event.state === 'plan') marks.append(element('small', event.row.videoUrl ? 'ok' : 'none', event.row.videoUrl ? '영상 준비됨' : '영상 없음'));
     card.append(element('span', 't', `${event.time || '—'} · ${STATE_WORD[event.state]}${late ? ' · 지남' : ''}`), top, marks); return card;
   }
-  function renderSlots() { // Buffer free plan: 10 waiting posts per channel — show the fullest one
+  function renderSlots() { // Buffer free plan: 10 waiting posts per channel — show the fullest one, in the calendar and (v3.16.1) the list bar
     const used = Math.max(0, ...PUBLISH.map(([key]) => rows.filter(row => row[key + 'Status'] === '예약됨').length));
-    const meter = element('span', 'meter'); const fill = element('i'); fill.style.width = `${Math.min(used, 10) * 10}%`; fill.classList.toggle('low', used >= 8); meter.append(fill);
-    $('calSlots').replaceChildren(element('span', '', 'Buffer 예약 칸'), meter, element('b', '', `${used} / 10`));
+    for (const id of ['calSlots', 'listSlots']) {
+      const meter = element('span', 'meter'); const fill = element('i'); fill.style.width = `${Math.min(used, 10) * 10}%`; fill.classList.toggle('low', used >= 8); meter.append(fill);
+      $(id).replaceChildren(element('span', '', 'Buffer 예약 칸'), meter, element('b', '', `${used} / 10`));
+    }
   }
   function renderWeek(list) {
     const start = startOfWeek(anchor); const end = addDays(start, 6);

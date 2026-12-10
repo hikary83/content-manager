@@ -423,6 +423,7 @@ h3.q small{font-weight:400;color:var(--dim);font-size:12px}
 .slots{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
 .slots .meter{width:140px;margin:0}
 .slots b{color:var(--ink)}
+.bar-end{margin-left:auto;display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px 18px} /* v3.16.1: the list bar's legend, then the slots at the far end — one group, so a narrow bar moves both to the next line together */
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--line);border-radius:12px;overflow:hidden;min-height:560px}
 .day{border-left:1px solid var(--line);display:flex;flex-direction:column;min-width:0}
 .day:first-child{border-left:0}
@@ -531,6 +532,7 @@ h3.q small{font-weight:400;color:var(--dim);font-size:12px}
   .igs{grid-template-columns:1fr}
   .toast{bottom:84px}
   .legend{display:none}
+  .bar-end{width:100%}
   .tr.th{display:none}
   #entriesHead{display:flex;align-items:center;gap:6px;position:static;padding:8px 0;border-bottom:0} /* v3.15.0: 정렬 [등록순] [No. 순] [날짜 순] */
   #entriesHead::before{content:'정렬';margin-right:2px;order:-2}
