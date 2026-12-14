@@ -25,7 +25,10 @@ window.HIKARY_TEMPLATES = Object.freeze([
   { id: 'teardown', name: '뜯어 보기', note: '일상템 · 조각으로 벌려 이름표, 특징 카드 · 후기 비율', preview: 'https://res.cloudinary.com/btosslpq/image/upload/v1795398657/hikary/templates/teardown.png', example: 'https://res.cloudinary.com/btosslpq/video/upload/v1795398659/hikary/templates/teardown-example.mp4' },
   // 2026-12-01 글자 속 사진 (사람: "앙~ 좋네~ㅎㅎ 템플릿 추가하자"): 생생 + 검은 화면 큰 글자 속 사진이 박자마다 바뀌는 인트로 · 끝에 링크 찾는 길 판.
   // preview는 No.271 3차 0.2초 (「바로 옆이 / 낙산해변」), example은 0~4초 (문장 셋 → 3.25초 뚫고 들어감)
-  { id: 'vivid-mask', name: '글자 속 사진', note: '숙소 · 큰 글자 속 사진이 박자마다 바뀌는 인트로, 끝에 링크 찾는 길', preview: 'https://res.cloudinary.com/btosslpq/image/upload/v1796091260/hikary/templates/vivid-mask.png', example: 'https://res.cloudinary.com/btosslpq/video/upload/v1796091263/hikary/templates/vivid-mask-example.mp4' }
+  { id: 'vivid-mask', name: '글자 속 사진', note: '숙소 · 큰 글자 속 사진이 박자마다 바뀌는 인트로, 끝에 링크 찾는 길', preview: 'https://res.cloudinary.com/btosslpq/image/upload/v1796091260/hikary/templates/vivid-mask.png', example: 'https://res.cloudinary.com/btosslpq/video/upload/v1796091263/hikary/templates/vivid-mask-example.mp4' },
+  // 2026-12-14 한 줄 타이포 (사람: "좋아, 업뎅해" — No.289 · 290 2차 시험본을 듣고): 템플릿 9에서 검은 인트로를 빼고 0초 장면에 첫 한마디 착지, 한 줄 자막 + 큰 타이포 두 번.
+  // preview는 No.290 2차 0.6초 (「스파는 / 무제한!」), example은 0~4초 소리 없이 (착지 → 1.4초 둘째 욕조 → 2.8초 큰 타이포 「수영장」)
+  { id: 'vivid-mix', name: '한 줄 타이포', note: '숙소 · 생활템 · 0초 장면에 큰 한마디, 한 줄 자막에 큰 타이포 두 번, 끝에 링크 찾는 길', preview: 'https://res.cloudinary.com/btosslpq/image/upload/v1797224322/hikary/templates/vivid-mix.png', example: 'https://res.cloudinary.com/btosslpq/video/upload/v1797224325/hikary/templates/vivid-mix-example.mp4' }
 ]);
 
 // Every template in the owner's order, each with no (its line), shown and isDefault. setting = { order, hidden, default } from the
