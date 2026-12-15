@@ -1,5 +1,7 @@
 (() => {
   'use strict';
+  // v3.17.0 (server 2.29.0, 2026-12-15): 스레드 — card news + first reply (파트너스 링크 + 고지) through the server's Threads API. A place for
+  //   products with card news on Cloudinary (「스레드 이미지」); 「게시」 records the time and the server posts within 10 minutes of it.
   // v3.7.0 (server 2.16.0, 2026-11-14): 「스터디」 — links to learn from (Slack #스터디 or pasted), S numbers, 검토 요청, Lumi's 분석·결정.
   // v3.0.0 (2026-11-11): dark YouTube-Studio layout — 대시보드 · 콘텐츠 · 소재 찾기, 바로가기 icons, profile menu.
   // The 「올리기」 dialog is merged into the ✎ detail window (right panel: thumbnail, links, places with an inline record).
@@ -21,13 +23,14 @@
   // v3.3.0: the latest post shows its cover (server 2.9.0 「커버 이미지」), real platform marks, dashboard lists turn pages.
   // Before: v2.0.0 ledger web · v2.1.0 product finder · v2.2.0 one row per product · v2.8.0 「게시」 through Buffer · v2.9.0 login.
   const $ = id => document.getElementById(id);
-  const PLATFORMS = [['youtube', 'YouTube 쇼츠'], ['instagram', '인스타 릴스'], ['carousel', '인스타 캐러셀'], ['tiktok', 'TikTok']];
+  const PLATFORMS = [['youtube', 'YouTube 쇼츠'], ['instagram', '인스타 릴스'], ['carousel', '인스타 캐러셀'], ['tiktok', 'TikTok'], ['threads', '스레드']];
   // v3.3.0: real platform marks — a white glyph on the platform's own colour box (css .pf.<key>). The carousel is a stack on Instagram's box.
   // TikTok: Simple Icons path (CC0), scaled into the box.
   const GLYPH = {
     youtube: '<path d="M9.4 7.2v9.6l8-4.8z"/>',
     instagram: '<rect x="4.5" y="4.5" width="15" height="15" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 9.2h15M9 4.7l2.4 4.4M13.6 4.7l2.4 4.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.4 11.8v4.8l4.1-2.4z"/>', // v3.4.0: the Reels mark, so a reel and a carousel tell apart
     carousel: '<rect x="4.5" y="7.5" width="11" height="12" rx="2.6" fill="none" stroke="currentColor" stroke-width="2.1"/><path d="M8.5 4.5h8.4a2.6 2.6 0 0 1 2.6 2.6v9.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>',
+    threads: '<g transform="translate(4.5 4.5) scale(.625)" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></g>', // v3.17.0: an @ (Feather at-sign, MIT)
     tiktok: '<path transform="translate(4.6 4.5) scale(.62)" d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/>'
   };
   const TEMPLATES = window.HIKARY_TEMPLATES || [];
@@ -41,23 +44,26 @@
   // v3.6.1: 「게시」's default time (was 08:45) — people watch on the way to work (2026-11-13). v3.10.0: set in 「설정 → 일반」.
   const postTime = () => settings.values.publishTime || '07:55';
   const igDefault = () => settings.values.instagramType || '릴스';
-  const ERROR_LABELS = { youtube: 'YouTube', instagram: '인스타 릴스', tiktok: 'TikTok' };
+  const ERROR_LABELS = { youtube: 'YouTube', instagram: '인스타 릴스', tiktok: 'TikTok', threads: '스레드' };
   const STATE = { 업로드완료: 'done', 보류: 'hold', 예약됨: 'sched', 오류: 'err' };
   const errorFor = (row, key) => ERROR_LABELS[key] && (row.publishError || '').split('\n').find(line => line.startsWith(ERROR_LABELS[key] + ': '))?.slice(ERROR_LABELS[key].length + 2) || '';
   const settledPlace = status => ['업로드완료', '예약됨', '보류'].includes(status);
   // v3.4.0: 「인스타 형식」 — empty means 릴스 (every product before it went up as a reel).
   const igType = row => row.instagramType === '캐러셀' ? '캐러셀' : '릴스';
   const igKey = row => igType(row) === '캐러셀' ? 'carousel' : 'instagram';
-  // The places of a product: YouTube, its Instagram format, TikTok — plus the other format if it already has a record.
-  const placesOf = row => PLATFORMS.filter(([key]) => !['instagram', 'carousel'].includes(key) || key === igKey(row) || (row[key + 'Status'] || '미업로드') !== '미업로드');
-  const publishOf = row => PUBLISH.filter(([key]) => key !== 'instagram' || igType(row) === '릴스');
+  // v3.17.0: 스레드 belongs to a product once its card news is on Cloudinary (or it has a record) — the others never wait for it.
+  const threadsImages = row => (row.threadsImages || '').split('\n').map(line => line.trim()).filter(Boolean);
+  const hasThreads = row => threadsImages(row).length > 0 || (row.threadsStatus || '미업로드') !== '미업로드';
+  // The places of a product: YouTube, its Instagram format, TikTok — plus the other format if it already has a record — and 스레드.
+  const placesOf = row => PLATFORMS.filter(([key]) => (!['instagram', 'carousel'].includes(key) || key === igKey(row) || (row[key + 'Status'] || '미업로드') !== '미업로드') && (key !== 'threads' || hasThreads(row)));
+  const publishOf = row => PUBLISH.filter(([key]) => (key !== 'instagram' || igType(row) === '릴스') && (key !== 'threads' || hasThreads(row)));
   const igLocked = row => ['instagram', 'carousel'].some(key => ['업로드완료', '예약됨'].includes(row[key + 'Status']));
   const openToPublish = row => publishOf(row).some(([key]) => !settledPlace(row[key + 'Status']));
   // v3.14.0 (server 2.27.0, ledger column 42): 「예정일」 planDate — the day the owner means to post a product made in a batch (YYYY-MM-DD, at
   // 「게시 기본 시각」). It only counts until something goes out: once a place is scheduled or up, the 예약 · 올라감 dates take over.
   const outYet = row => PUBLISH.some(([key]) => ['예약됨', '업로드완료'].includes(row[key + 'Status']));
   const planOf = row => /^\d{4}-\d{2}-\d{2}$/.test(row.planDate || '') && !outYet(row) ? row.planDate : '';
-  const TEXT_KEYS = ['productName', 'category', 'sourceUrl', 'affiliateUrl', 'inpockNo', 'inpockTitle', 'script', 'instagram', 'kittyKeyword', 'kittyDm', 'tiktok', 'notes', 'planDate'];
+  const TEXT_KEYS = ['productName', 'category', 'sourceUrl', 'affiliateUrl', 'inpockNo', 'inpockTitle', 'script', 'instagram', 'kittyKeyword', 'kittyDm', 'tiktok', 'notes', 'threads', 'threadsReply', 'planDate'];
   const imageUrl = value => /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(value || '') ? value : '';
   // The ledger keeps one YouTube cell: first line 「제목: …」, a blank line, then the description.
   const splitYoutube = text => { const match = /^제목:[ \t]*(.*)(?:\r?\n([\s\S]*))?$/.exec(text || ''); return match ? [match[1].trim(), (match[2] || '').trim()] : ['', (text || '').trim()]; };
@@ -133,6 +139,9 @@
   const totalViews = row => ['youtube', 'instagram', 'tiktok'].reduce((sum, key) => sum + (Number(viewsOf(row, key)) || 0), 0);
   let bufferQuota = null; // v3.6.0: Buffer's RateLimit header after the server's last call
   let cloudUsage = null; // v3.11.0 (server 2.23.0): Cloudinary's usage, read by the server at most every 6 hours
+  let threadsInfo = null; // v3.17.0 (server 2.29.0): the 스레드 account and token — { token, user, meError, refreshedAt, expiresAt, error }
+  // Threads counts a post's characters with emojis as their UTF-8 bytes — the same count as the server (Threads.js threadsLength_).
+  const threadsLength = text => [...text].reduce((n, ch) => n + (ch.codePointAt(0) > 0xffff ? 4 : 1), 0);
   const label = (row, prefix = true) => `${prefix && row.inpockNo ? 'No.' + row.inpockNo + ' ' : ''}${row.productName}`;
   // One platform mark; the dot shows the state (green up, orange scheduled, red error, grey on hold, dim not yet).
   // href (v3.5.3, the 콘텐츠 list): a place with a post link opens that post in a new window instead of the ✎ window.
@@ -648,6 +657,14 @@
       if (row[igKey(row) + 'Status'] === '업로드완료' && row.kittyKeyword && !row.kittyLinkedAt) add(`${no} 키티챗 연결 · ${row.kittyKeyword}`, link('키티챗 ↗', 'https://kittychat.ai', 'btn sm'), tick(row, 'kitty'));
       if (openToPublish(row) && !row.videoUrl && !PUBLISH.some(([key]) => ['업로드완료', '예약됨'].includes(row[key + 'Status']))) add(`${no} 게시할 영상 없음 — 루미에게 「영상 올려줘」`);
     }
+    // v3.17.0 (server 2.29.0): the 스레드 token — refresh failed, ending within 14 days, or refused (a new 60-day token goes in THREADS_TOKEN).
+    if (threadsInfo?.token) {
+      const ends = threadsInfo.expiresAt ? (new Date(threadsInfo.expiresAt.replace(' ', 'T') + ':00+09:00') - Date.now()) / 864e5 : Infinity;
+      if (threadsInfo.meError) { add(`스레드 열쇠가 듣지 않아요 — 새 장기 토큰을 THREADS_TOKEN에 넣어 주세요`); items.at(-1).title = threadsInfo.meError; }
+      else if (threadsInfo.error) { add(`스레드 열쇠를 새로 고치지 못했어요 (${shortDate(threadsInfo.error.at)})${threadsInfo.expiresAt ? ` — ${shortDate(threadsInfo.expiresAt)}에 끝나요` : ''} · 다음 날 다시 해요`); items.at(-1).title = threadsInfo.error.message || ''; }
+      else if (ends < 14) add(`스레드 열쇠가 ${shortDate(threadsInfo.expiresAt)}에 끝나요 — 새 장기 토큰을 THREADS_TOKEN에 넣어 주세요`);
+    }
+    for (const row of rows) if (row.threadsStatus === '업로드완료' && /^\d+$/.test(row.threadsPostId || '')) add(`${row.inpockNo ? `No.${row.inpockNo}` : row.productName} 스레드 첫 답글(링크) 아직 — 하루 동안 서버가 다시 달아요`, button('보기', () => openDetail(row, 'threads')));
     const waiting = openRequests().length;
     if (waiting) add(`보낸 요청 ${waiting}개 — Claude에서 「요청 확인해줘」`, button('보기', () => { go('content'); setFilter('요청'); }));
     const studyCount = state => studies.filter(item => item.status === state).length;
@@ -680,12 +697,22 @@
   // A required field on a hidden tab cannot show its message, so open that tab first.
   $('detailForm').addEventListener('invalid', event => { const panel = event.target.closest('[data-panel]'); if (panel?.hidden) showTab(panel.dataset.panel); }, true);
   const titleCount = () => { $('d-youtubeCount').textContent = `${$('d-youtubeTitle').value.length} / 100`; };
+  // v3.17.0: 스레드 posts stop at 500 (Threads' count); over it turns red, and 「게시」 is refused by the server.
+  function threadsCount() {
+    for (const key of ['threads', 'threadsReply']) { const n = threadsLength($('d-' + key).value.trim()); const note = $('d-' + key + 'Count'); note.textContent = `${n} / 500`; note.classList.toggle('over', n > 500); }
+  }
+  // The card news as Threads will get it, in order (small copies from Cloudinary).
+  function threadsStrip(row) {
+    const list = threadsImages(row);
+    if (!list.length) return [element('small', 'dim', `카드뉴스를 아직 안 올렸어요 — 루미에게 「No.${row.inpockNo || '○○○'} 스레드 올려줘」`)];
+    return [...list.map((url, i) => { const img = element('img'); img.src = coverUrl(url) ? coverAt(url, 'w_120,q_auto,f_auto') : ''; img.alt = `${i + 1}장`; img.loading = 'lazy'; return img; }), element('small', 'dim', `${list.length}장`)];
+  }
   function openDetail(row, place = '') {
     current = row; dirty = false; focusPlace = place; openRecord = place === 'carousel' && (row.carouselStatus || '미업로드') === '미업로드' ? 'carousel' : '';
     showTab(place && place !== 'carousel' ? 'sns' : detailTab);
     for (const key of TEXT_KEYS) $('d-' + key).value = row[key] || '';
     for (const [key, , verb] of LINKS) { const day = row[key + 'LinkedAt'] || ''; $('d-' + key + 'Linked').checked = !!day; $('d-' + key + 'LinkedAt').textContent = day ? `${shortDate(day)} ${verb}` : ''; }
-    [$('d-youtubeTitle').value, $('d-youtubeBody').value] = splitYoutube(row.youtube); titleCount();
+    [$('d-youtubeTitle').value, $('d-youtubeBody').value] = splitYoutube(row.youtube); titleCount(); threadsCount(); $('d-threadsImages').replaceChildren(...threadsStrip(row));
     $('detailTitle').textContent = label(row);
     $('detailMeta').textContent = `콘텐츠 세부정보 · ${row.createdAt} 등록 · ${row.category}${row.format ? ' · ' + row.format : ''}`;
     renderSide();
@@ -754,7 +781,7 @@
     else if (status === '업로드완료') line.append(icon('✎', '기록 고치기'));
     else if (status !== '예약됨') line.append(button('기록', toggle));
     const nodes = [line];
-    if (status === '업로드완료' && (metricOf(row, key) || row[key + 'PostId'])) { // a carousel or a hand-posted place has no Buffer numbers
+    if (status === '업로드완료' && key !== 'threads' && (metricOf(row, key) || row[key + 'PostId'])) { // v3.17.0: 스레드 numbers come later (2단계) // a carousel or a hand-posted place has no Buffer numbers
       const m = metricOf(row, key); const box = element('div', 'place-metrics'); line.classList.add('has-m');
       if (m) {
         for (const [type, word] of METRIC_WORDS) if (m[type] !== undefined && !(type === 'reach' && !m[type])) box.append(element('span', '', word + ' ' + num(m[type]))); // TikTok reach is always 0
@@ -762,7 +789,7 @@
       } else box.append(element('span', 'dim', '지표 아직 — Buffer가 하루에 한 번쯤 가져와요'));
       nodes.push(box);
     }
-    const error = errorFor(row, key); if (status === '오류' && error) nodes.push(element('div', 'place-err', error));
+    const error = errorFor(row, key); if (error && (status === '오류' || key === 'threads')) nodes.push(element('div', 'place-err', error)); // 스레드 also says 「답글 아직」 · 「다시 올려요」
     if (openRecord === key) nodes.push(recordBox(row, key));
     return nodes;
   }
@@ -802,7 +829,7 @@
     });
   }
   function closeDetail() { if (!dirty || confirm('고친 내용을 저장하지 않고 닫을까요?')) { dirty = false; stopSideVideo(); $('detailDialog').close(); } }
-  $('detailForm').oninput = event => { if (event.target.closest('[data-record]')) return; dirty = true; if (event.target.id === 'd-youtubeTitle') titleCount(); };
+  $('detailForm').oninput = event => { if (event.target.closest('[data-record]')) return; dirty = true; if (event.target.id === 'd-youtubeTitle') titleCount(); if (/^d-threads/.test(event.target.id)) threadsCount(); };
   $('detailClose').onclick = $('detailCancel').onclick = closeDetail;
   $('detailDialog').addEventListener('cancel', event => { event.preventDefault(); closeDetail(); });
   $('detailForm').onsubmit = event => {
@@ -824,12 +851,14 @@
   };
 
   // ── v2.8.0 「게시」: pick a time and the places, type the publish code (never kept), and the server schedules each place in Buffer.
-  const PLACE_NOTES = { youtube: '제목·설명은 운영대장 글 그대로', instagram: '피드에도 공유 · 커버는 3초 장면', tiktok: '커버는 3초 장면' };
+  const PLACE_NOTES = { youtube: '제목·설명은 운영대장 글 그대로', instagram: '피드에도 공유 · 커버는 3초 장면', tiktok: '커버는 3초 장면', threads: '카드뉴스 + 첫 답글(링크) · 고른 시각부터 10분 안에 올라가요' };
   const monthDay = date => `${date.getMonth() + 1}월 ${date.getDate()}일`;
   function countPlaces() {
     const count = $('publishPlaces').querySelectorAll('input:checked').length;
     $('publishSubmit').textContent = count ? `${count}곳 예약하기` : '예약하기';
-    $('publishSubmit').disabled = !count || !current.videoUrl;
+    // v3.17.0: only the video places need the video — 스레드 alone goes without it.
+    const video = [...$('publishPlaces').querySelectorAll('input:checked')].some(box => box.value !== 'threads');
+    $('publishSubmit').disabled = !count || (video && !current.videoUrl);
   }
   let publishIg = '릴스';
   // The Instagram line follows the chosen format: 릴스 is scheduled with the others, 캐러셀 stays manual (and on the to-do list).
@@ -849,7 +878,8 @@
     if (row.videoUrl) {
       const until = new Date(new Date(row.videoDate.replace(' ', 'T')).getTime() + 30 * 864e5);
       video.className = 'video-box ok'; video.textContent = `영상 준비됨 · ${row.videoDate} 올림 · ${isNaN(until) ? '30일' : monthDay(until)}까지 보관 (그 전에 게시돼야 해요)`;
-    } else { video.className = 'video-box none'; video.textContent = `게시할 영상이 아직 없어요. 루미에게 「No.${row.inpockNo || '○○○'} 영상 올려줘」라고 해 주세요.`; }
+    } else if (publishOf(row).filter(([key]) => key !== 'threads').every(([key]) => settledPlace(row[key + 'Status']))) { video.className = 'video-box ok'; video.textContent = '영상 자리는 다 올라갔어요'; } // v3.17.0: 스레드 needs no video
+    else { video.className = 'video-box none'; video.textContent = `게시할 영상이 아직 없어요. 루미에게 「No.${row.inpockNo || '○○○'} 영상 올려줘」라고 해 주세요.`; }
     // v3.4.6 default — one post a day at POST_TIME: the day after the latest day anything is scheduled or posted (or after this
     // product's registration, if that is later), moved on to a day whose POST_TIME is still ahead. A product that already has a
     // place scheduled ahead keeps that time, so a retried place goes out with the rest. From the calendar: that day at POST_TIME.
@@ -868,11 +898,11 @@
     $('publishPlan').textContent = !plan ? '' : at === planAt ? `예정일(${monthDay(planAt)})로 골라 뒀어요` : `예정일(${monthDay(planAt)})이 지나서 다음 빈 날로 골랐어요`;
     $('publishDate').value = usePreset ? preset.date : at.toLocaleDateString('sv-SE'); $('publishTime').value = usePreset ? preset.time : at.toTimeString().slice(0, 5); $('publishCode').value = '';
     publishIg = igType(row);
-    $('publishPlaces').replaceChildren(...PUBLISH.map(([key, name]) => {
+    $('publishPlaces').replaceChildren(...PUBLISH.filter(([key]) => key !== 'threads' || hasThreads(row)).map(([key, name]) => {
       const status = row[key + 'Status'] || '미업로드'; const when = row[key + 'Date'] || '';
       const place = element('label', 'place'); const box = document.createElement('input'); box.type = 'checkbox'; box.value = key;
       box.checked = ['미업로드', '오류'].includes(status); box.disabled = ['업로드완료', '예약됨'].includes(status); box.onchange = countPlaces;
-      const note = { 업로드완료: `올라감 ${when}`, 예약됨: `예약됨 ${when}`, 오류: '지난번 오류 — 다시 걸기', 보류: '보류해 둔 곳' }[status] || PLACE_NOTES[key];
+      const note = { 업로드완료: `올라감 ${when}`, 예약됨: `예약됨 ${when}`, 오류: '지난번 오류 — 다시 걸기', 보류: '보류해 둔 곳' }[status] || (key === 'threads' ? `${threadsImages(row).length}장 ` : '') + PLACE_NOTES[key];
       place.classList.toggle('off', box.disabled); place.append(box, element('span', '', key === 'instagram' ? '인스타' : name));
       if (key === 'instagram') {
         const seg = element('span', 'seg sm');
@@ -896,7 +926,7 @@
       if ($('detailDialog').open) { current = rows.find(row => row.id === current.id) || current; renderSide(); }
       const name = key => PUBLISH.find(([place]) => place === key)[1];
       const ok = platforms.filter(key => result.results[key]?.ok).map(name); const failed = platforms.filter(key => !result.results[key]?.ok);
-      const text = [ok.length ? `${ok.join('·')} 예약했어요 (${$('publishDate').value} ${$('publishTime').value}).` : '', ...failed.map(key => `${name(key)}: ${result.results[key]?.error || '예약하지 못했어요.'}`)].filter(Boolean).join('\n');
+      const text = [ok.length ? `${ok.join('·')} 예약했어요 (${$('publishDate').value} ${$('publishTime').value}).${result.results.threads?.ok ? ' 스레드는 그 시각부터 10분 안에 올라가요.' : ''}` : '', ...failed.map(key => `${name(key)}: ${result.results[key]?.error || '예약하지 못했어요.'}`)].filter(Boolean).join('\n');
       if ($('detailDialog').open) alert(text); else notice(text, failed.length > 0);
     }).then(() => { // task() re-enables every control; places already up or scheduled stay locked
       if (!$('publishDialog').open) return;
@@ -960,6 +990,7 @@
   function useStatus(status) {
     if (status.settings && !status.settings.error) applySettings(status.settings); // v3.10.0 (server 2.22.0) 「설정」
     if ('cloudinary' in status) { const high = cloudHigh(); cloudUsage = status.cloudinary; renderCloudUsage(); if (cloudHigh() !== high) renderDashboard(); } // v3.11.0
+    if ('threads' in status && JSON.stringify(status.threads) !== JSON.stringify(threadsInfo)) { threadsInfo = status.threads; renderDashboard(); } // v3.17.0 할 일
     // v3.5.2 (server 2.14.0): since when the server rests after Buffer's 「too many」 — shown in 할 일.
     const limitedAt = status.publishing?.limitedAt || '';
     if (limitedAt !== bufferLimitedAt) { bufferLimitedAt = limitedAt; renderDashboard(); }

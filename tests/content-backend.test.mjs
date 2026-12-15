@@ -6,7 +6,7 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 
 const LEGACY_HEADERS = ['콘텐츠 ID','등록일','카테고리','상품명','원본 링크','변환 링크','대본','YouTube 게시글','YouTube 상태','Instagram 게시글','Instagram 상태','TikTok 게시글','TikTok 상태','비고'];
 const V17_HEADERS = ['형식','YouTube 업로드일','YouTube 링크','Instagram 업로드일','Instagram 링크','TikTok 업로드일','TikTok 링크'];
-const ADDED_HEADERS = [...V17_HEADERS,'Instagram 캐러셀 상태','Instagram 캐러셀 업로드일','Instagram 캐러셀 링크','카드뉴스 문구','인포크 No.','인포크 타이틀','키티챗 키워드','키티챗 DM 문구','인포크 이미지','영상 주소','영상 올린 날','YouTube 예약 ID','Instagram 예약 ID','TikTok 예약 ID','게시 오류','커버 이미지','인스타 형식','인포크 등록일','키티챗 연결일','지표','예정일'];
+const ADDED_HEADERS = [...V17_HEADERS,'Instagram 캐러셀 상태','Instagram 캐러셀 업로드일','Instagram 캐러셀 링크','카드뉴스 문구','인포크 No.','인포크 타이틀','키티챗 키워드','키티챗 DM 문구','인포크 이미지','영상 주소','영상 올린 날','YouTube 예약 ID','Instagram 예약 ID','TikTok 예약 ID','게시 오류','커버 이미지','인스타 형식','인포크 등록일','키티챗 연결일','지표','예정일','스레드 게시글','스레드 답글','스레드 이미지','스레드 상태','스레드 업로드일','스레드 링크','스레드 게시 ID'];
 // v2.7.0: every action needs a session or the tool key. Tests call as the tool unless they send `token` themselves.
 const TOOL = 'tool-key-for-tests-0123456789abcdef0123';
 function runtime({ legacy = false } = {}) {
@@ -28,14 +28,14 @@ function runtime({ legacy = false } = {}) {
   const context = vm.createContext({
     console: { info() {} },
     PropertiesService: { getScriptProperties: () => ({ getProperty: key => props.get(key) || null, setProperty: (key,value) => props.set(key,value), deleteProperty: key => props.delete(key) }) },
-    Utilities: { getUuid: randomUUID, DigestAlgorithm: { SHA_256:'sha256', SHA_1:'sha1' }, Charset:{ UTF_8:'utf8' }, computeDigest: (algorithm,value) => [...createHash(algorithm).update(value).digest()], formatDate: (date, zone, format) => format.includes("'T'") ? '261108T012345Z' : format === 'yyyy-MM-dd HH:mm' ? new Date(date).toLocaleString('sv-SE', { timeZone: zone }).slice(0, 16) : format === 'yyyyMMdd' ? new Date(date).toLocaleDateString('sv-SE', { timeZone: zone }).replaceAll('-', '') : '2026-10-28', computeHmacSha256Signature: (value, key) => [...createHmac('sha256', key).update(value).digest()].map(byte => byte > 127 ? byte - 256 : byte), base64Encode: value => Buffer.from(value).toString('base64'), base64Decode: value => [...Buffer.from(value,'base64')] },
+    Utilities: { getUuid: randomUUID, DigestAlgorithm: { SHA_256:'sha256', SHA_1:'sha1' }, Charset:{ UTF_8:'utf8' }, computeDigest: (algorithm,value) => [...createHash(algorithm).update(value).digest()], formatDate: (date, zone, format) => format.includes("'T'") ? '261108T012345Z' : format === 'yyyy-MM-dd HH:mm' ? new Date(date).toLocaleString('sv-SE', { timeZone: zone }).slice(0, 16) : format === 'yyyyMMdd' ? new Date(date).toLocaleDateString('sv-SE', { timeZone: zone }).replaceAll('-', '') : '2026-10-28', sleep() {}, computeHmacSha256Signature: (value, key) => [...createHmac('sha256', key).update(value).digest()].map(byte => byte > 127 ? byte - 256 : byte), base64Encode: value => Buffer.from(value).toString('base64'), base64Decode: value => [...Buffer.from(value,'base64')] },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     SpreadsheetApp: { openById: () => book, newDataValidation: () => validation, flush() {} },
     ContentService: { MimeType:{JSON:'application/json'},createTextOutput: text => ({text,setMimeType() {return this;}}) },
     UrlFetchApp: { fetch() { fetches++; throw new Error('unexpected network'); } },
     CacheService: { getScriptCache: () => ({ get: key => cache.get(key) ?? null, put: (key, value) => cache.set(key, value) }) }
   });
-  for (const name of ['Code','Product','Gemini','Coupang','Requests','Publish','Auth','Study','Settings','Longform']) vm.runInContext(readFileSync(new URL(`../backend/${name}.js`,import.meta.url),'utf8'),context);
+  for (const name of ['Code','Product','Gemini','Coupang','Requests','Publish','Auth','Study','Settings','Longform','Threads']) vm.runInContext(readFileSync(new URL(`../backend/${name}.js`,import.meta.url),'utf8'),context);
   props.set('TOOL_KEY', TOOL);
   const raw = context.doPost; context.doPost = event => { const body = JSON.parse(event.postData.contents); if (!('token' in body)) body.token = TOOL; return raw({ postData: { contents: JSON.stringify(body) } }); };
   return { context, rows, props, tabs, cache, writes: () => writes, fetches: () => fetches };
@@ -77,14 +77,14 @@ test('헤더 불일치·잘못된 업로드 상태를 거부하고 수식을 문
 test('기존 14칸 시트는 오른쪽 빈칸에만 새 머리글을 채우고 다른 내용이 있으면 멈춘다', () => {
   const env=runtime({legacy:true});env.rows.push(['old-id','2026-10-01','여행','기존 상품','https://trip.coupang.com/p','','대본','','미업로드','','미업로드','','미업로드','']);
   const entries=env.context.readEntries_();assert.deepEqual(env.rows[0].slice(14),ADDED_HEADERS);assert.equal(entries[0].productName,'기존 상품');assert.equal(entries[0].format,'');
-  const blocked=runtime({legacy:true});blocked.rows[0][16]='메모';assert.throws(()=>blocked.context.readEntries_(),/15~42/);assert.equal(blocked.writes(),0);
+  const blocked=runtime({legacy:true});blocked.rows[0][16]='메모';assert.throws(()=>blocked.context.readEntries_(),/15~49/);assert.equal(blocked.writes(),0);
 });
 test('v2.2.0 21칸 시트는 22~27번째 빈칸에만 새 머리글을 채우고 기존 줄은 그대로 읽는다', () => {
   const env=runtime({legacy:true});env.rows[0].push(...V17_HEADERS);
   env.rows.push(['old-id','2026-11-09','여행','기존 상품','https://trip.coupang.com/p','','대본','','미업로드','','업로드완료','','미업로드','','쇼츠','','','2026-11-10','https://www.instagram.com/p/a/','','']);
   const [entry]=env.context.readEntries_();
   assert.deepEqual(env.rows[0].slice(14),ADDED_HEADERS);assert.equal(entry.instagramStatus,'업로드완료');assert.equal(entry.carouselStatus,'');assert.equal(entry.inpockNo,'');
-  const blocked=runtime({legacy:true});blocked.rows[0].push(...V17_HEADERS,'다른 내용');assert.throws(()=>blocked.context.readEntries_(),/15~42/);assert.equal(blocked.writes(),0);
+  const blocked=runtime({legacy:true});blocked.rows[0].push(...V17_HEADERS,'다른 내용');assert.throws(()=>blocked.context.readEntries_(),/15~49/);assert.equal(blocked.writes(),0);
 });
 test('v2.4.0 업로드일에 시간을 같이 저장하고, 시간 형식이 틀리면 거절한다', () => {
   const env=runtime();
@@ -282,7 +282,7 @@ function publishEnv({ fail = {} } = {}) {
     for (const [, alias, id] of asked) { data[alias] = posts.get(id) ?? null; if (!posts.has(id)) errors.push({ message: 'Post not found', path: [alias] }); }
     return reply(200, errors.length ? { data, errors } : { data });
   };
-  const input = { ...sample(), youtube: '제목: 여기 어디게? #여행\n\n설명 본문', instagram: '인스타 글', tiktok: '틱톡 글', videoUrl: VIDEO, videoDate: '2026-11-10 17:00' };
+  const input = { ...sample(), youtube: '제목: 여기 어디게? #여행\n\n설명 본문', instagram: '인스타 글', tiktok: '틱톡 글', videoUrl: VIDEO, videoDate: new Date(Date.now() + 9 * 3600e3 - 864e5).toISOString().slice(0, 16).replace('T', ' ') /* yesterday KST: a fixed date went past the 30-day keep */ };
   env.context.saveEntry_(input);
   const entry = () => env.context.readEntries_()[0];
   const dueAt = new Date(Date.now() + 3600e3).toISOString();
@@ -582,7 +582,7 @@ test('v2.13.0 인포크 등록일·키티챗 연결일은 날짜만 받고, 등�
 });
 test('v2.27.0 예정일(42번 칸)은 날짜만 받고, 등록 도구가 칸 없이 저장해도 지키고, 비우면 지운다', () => {
   const env = runtime(); const input = sample();
-  assert.equal(env.context.CONTENT_HEADERS[41], '예정일'); assert.equal(env.context.CONTENT_KEYS.length, 42);
+  assert.equal(env.context.CONTENT_HEADERS[41], '예정일'); assert.equal(env.context.CONTENT_KEYS.length, 49);
   env.context.saveEntry_({ ...input, planDate: '2026-12-08' });
   let saved = env.context.readEntries_()[0];
   assert.equal(saved.planDate, '2026-12-08');
@@ -1205,4 +1205,116 @@ test('v2.25.0 2단계 웹 저장: 공개일은 날짜만 넣거나 빈 값으로
   assert.equal(dateOnly.publishAt, '2026-12-06'); assert.equal(dateOnly.memo, '루미 메모');
   const cleared = call('longformSave', { ep: 3, publishAt: '', videoLink: 'https://youtu.be/abcdefghijk', revision: dateOnly.revision }).data.episode;
   assert.equal(cleared.publishAt, ''); assert.equal(cleared.videoLink, 'https://youtu.be/abcdefghijk'); assert.equal(cleared.stage, '그림'); assert.equal(cleared.memo, '루미 메모');
+});
+
+// v2.29.0 스레드 (Threads.js): 「게시」 records, the trigger posts the carousel and the first reply through the Threads API.
+const TH_TOKEN = 'th-token-secret-0123456789';
+const kstOf = ms => new Date(ms).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
+function threadsEnv() {
+  const env = runtime();
+  for (const [key, value] of Object.entries({ CLOUDINARY_CLOUD_NAME: 'mycloud', CLOUDINARY_API_KEY: '123', CLOUDINARY_API_SECRET: 'cloud-secret', PUBLISH_CODE: CODE, THREADS_TOKEN: TH_TOKEN })) env.props.set(key, value);
+  env.props.set('CLOUDINARY_USAGE', JSON.stringify({ fetchedAt: Date.now(), credits: { used: 1, limit: 25, percent: 4 } }));
+  env.context.METRICS_HOUR = 24;
+  const sent = []; const state = { status: 'FINISHED', failReply: false, refresh: true, refreshMessage: 'Session has expired', next: 0, containers: {}, posted: [] };
+  const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
+  env.context.UrlFetchApp.fetch = (url, options) => {
+    sent.push({ url, options });
+    const match = /^https:\/\/graph\.threads\.(net|com)\/([^?]+)(?:\?(.*))?$/.exec(url); assert.ok(match, url);
+    const path = match[2]; const params = options.method === 'get' ? Object.fromEntries(new URLSearchParams(match[3])) : options.payload;
+    assert.equal(params.access_token, env.props.get('THREADS_TOKEN'));
+    if (path === 'v1.0/me') return reply(200, { id: '777', username: 'hikary.vibe' });
+    if (path === 'refresh_access_token') return state.refresh ? reply(200, { access_token: 'th-token-new', token_type: 'bearer', expires_in: 5183944 }) : reply(400, { error: { message: state.refreshMessage, code: 190 } });
+    if (path === 'v1.0/777/threads') {
+      if (params.reply_to_id && state.failReply) return reply(400, { error: { message: 'Reply failed', code: 1 } });
+      const id = 'c' + (++state.next); state.containers[id] = params; return reply(200, { id });
+    }
+    if (path === 'v1.0/777/threads_publish') { const id = String(9000 + state.posted.length); state.posted.push(state.containers[params.creation_id]); return reply(200, { id }); }
+    if (/^v1\.0\/c\d+$/.test(path)) return reply(200, { status: state.status, error_message: state.status === 'ERROR' ? 'INVALID_ASPEC_RATIO' : undefined });
+    if (/^v1\.0\/9\d+$/.test(path)) return reply(200, { permalink: 'https://www.threads.com/@hikary.vibe/post/ABC', timestamp: '2026-12-15T00:00:05+0000' });
+    throw new Error('unexpected ' + path);
+  };
+  const IMG = n => `https://res.cloudinary.com/mycloud/image/upload/v1/hikary/threads/x/${String(n).padStart(2, '0')}.png`;
+  const REPLY = '여기서 봐요 👇\nhttps://link.coupang.com/a/abc\n\n이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.';
+  const input = { ...sample(), affiliateUrl: 'https://link.coupang.com/a/abc', threads: '대천항이 한눈에! 🌊\n\n#대천여행', threadsReply: REPLY, threadsImages: [1, 2, 3].map(IMG).join('\n') };
+  env.context.saveEntry_(input);
+  const entry = () => env.context.readEntries_()[0];
+  const dueAt = new Date(Date.now() + 3600e3).toISOString();
+  const call = payload => JSON.parse(env.context.doPost({ postData: { contents: JSON.stringify({ action: 'publish', payload: { id: input.id, revision: entry().revision, dueAt, code: CODE, platforms: ['threads'], ...payload } }) } }).text);
+  const set = changes => env.context.saveEntry_({ ...entry(), ...changes });
+  const due = (minutes = 5) => set({ threadsDate: kstOf(Date.now() - minutes * 60e3) });
+  const published = () => sent.filter(item => item.url.endsWith('/threads_publish')).length;
+  return { env, sent, state, call, entry, input, set, due, published, IMG, REPLY, dueAt };
+}
+test('v2.29.0 스레드 게시는 Threads를 부르지 않고 예약됨·시각만 남기며, 영상이 없어도 되고, 고지·링크·장수·글자수가 어긋나면 받지 않는다', () => {
+  const { sent, call, entry, set, IMG, REPLY, dueAt } = threadsEnv();
+  for (const [changes, why] of [[{ threadsReply: REPLY.replace('쿠팡 파트너스', '파트너스') }, /고지/], [{ threadsReply: '이 포스팅은 쿠팡 파트너스 활동의 일환으로' }, /링크가 없어요/],
+    [{ threadsImages: IMG(1) }, /2~20장/], [{ threadsImages: [IMG(1), 'https://res.cloudinary.com/othercloud/image/upload/v1/hikary/threads/x/02.png'].join('\n') }, /hikary\/threads/],
+    [{ threads: '가'.repeat(498) + '🌊' }, /500자를 넘어요 \(502자\)/], [{ threads: '' }, /본글이 비어/]]) {
+    set(changes); const result = call({}).data.results.threads;
+    assert.equal(result.ok, false); assert.match(result.error, why); assert.equal(entry().threadsStatus, '미업로드');
+    set({ threads: '대천항이 한눈에! 🌊', threadsReply: REPLY, threadsImages: [1, 2, 3].map(IMG).join('\n') });
+  }
+  const done = call({}); assert.equal(done.ok, true); assert.equal(done.data.results.threads.ok, true);
+  assert.equal(entry().threadsStatus, '예약됨'); assert.equal(entry().threadsDate, kstOf(Date.parse(dueAt)));
+  assert.equal(entry().videoUrl, '', '영상 없이도 스레드는 예약한다'); assert.equal(sent.length, 0, 'Threads도 Buffer도 부르지 않는다');
+  assert.match(call({}).error, /스레드은\(는\) 이미 예약됨/);
+});
+test('v2.29.0 트리거는 시각이 지나면 카드뉴스를 차례대로 캐러셀로 올리고 첫 답글을 달며, 다시 돌아도 두 번 올리지 않는다', () => {
+  const { env, sent, state, call, entry, due, published, IMG, REPLY } = threadsEnv();
+  call({}); env.context.syncThreads_();
+  assert.equal(sent.length, 0, '시각 전에는 부르지 않는다 (첫 날은 토큰 새로 고침도 날짜만 적는다)');
+  due(); env.context.syncPublishing();
+  const items = Object.values(state.containers);
+  assert.deepEqual(items.slice(0, 3).map(item => [item.media_type, item.is_carousel_item, item.image_url]), [1, 2, 3].map(n => ['IMAGE', 'true', IMG(n)]));
+  assert.deepEqual([items[3].media_type, items[3].children, items[3].text], ['CAROUSEL', 'c1,c2,c3', '대천항이 한눈에! 🌊\n\n#대천여행']);
+  assert.deepEqual([items[4].media_type, items[4].reply_to_id, items[4].text], ['TEXT', '9000', REPLY]);
+  assert.deepEqual(state.posted.map(item => item.media_type), ['CAROUSEL', 'TEXT']);
+  const saved = entry();
+  assert.deepEqual([saved.threadsStatus, saved.threadsPostId, saved.threadsLink, saved.threadsDate, saved.publishError], ['업로드완료', '9000/9001', 'https://www.threads.com/@hikary.vibe/post/ABC', '2026-12-15 09:00', '']);
+  const count = sent.length; env.context.syncThreads_(); assert.equal(sent.length, count, '다 올렸으면 다시 부르지 않는다');
+  assert.equal(published(), 2);
+  for (const item of sent) assert.ok(!item.url.includes(TH_TOKEN) || item.options.method === 'get', '토큰은 GET 주소에만 실린다');
+  assert.ok(!JSON.stringify(env.context.readEntries_()).includes(TH_TOKEN));
+});
+test('v2.29.0 답글만 실패하면 업로드완료로 두고 다음 차례에 답글만 다시 달며, 하루가 지나면 멈춘다', () => {
+  const { env, state, call, entry, due, set, published } = threadsEnv();
+  state.failReply = true; call({}); due(); env.context.syncThreads_();
+  assert.deepEqual([entry().threadsStatus, entry().threadsPostId], ['업로드완료', '9000']); assert.equal(published(), 1);
+  assert.match(entry().publishError, /^스레드: 첫 답글\(링크\)을 못 달았어요 — .*Reply failed$/m);
+  state.failReply = false; env.context.syncThreads_();
+  assert.equal(entry().threadsPostId, '9000/9001'); assert.equal(published(), 2, '본글은 다시 올리지 않는다'); assert.equal(entry().publishError, '');
+  assert.equal(Object.values(state.containers).filter(item => item.media_type === 'CAROUSEL').length, 1);
+  set({ threadsPostId: '9000', threadsDate: kstOf(Date.now() - 25 * 3600e3) }); env.context.syncThreads_(); assert.equal(published(), 2, '24시간이 지나면 다시 달지 않는다');
+});
+test('v2.29.0 사진 처리가 덜 됐으면 예약됨으로 두고 다시 하며, 거절은 오류, 6시간 넘게 늦은 예약은 올리지 않는다', () => {
+  const { env, sent, state, call, entry, due, published } = threadsEnv();
+  state.status = 'IN_PROGRESS'; call({}); due(); env.context.syncThreads_();
+  assert.deepEqual([entry().threadsStatus, entry().threadsPostId, published()], ['예약됨', '', 0]); assert.match(entry().publishError, /^스레드: .*처리하는 중/m);
+  state.status = 'ERROR'; env.context.syncThreads_();
+  assert.equal(entry().threadsStatus, '오류'); assert.match(entry().publishError, /^스레드: 스레드가 받지 않았어요 \(ERROR · INVALID_ASPEC_RATIO\)/m); assert.equal(published(), 0);
+  state.status = 'FINISHED'; call({}); due(7 * 60); const before = sent.length; env.context.syncThreads_();
+  assert.equal(entry().threadsStatus, '오류'); assert.match(entry().publishError, /6시간 넘게 지나/); assert.equal(sent.length, before, '늦은 예약은 아무도 부르지 않는다');
+});
+test('v2.29.0 열쇠는 첫날 날짜만 적고 7일 뒤 하루 한 번 새로 고치며, 실패는 토큰 없이 남기고 status에 계정·주소를 싣는다', () => {
+  const { env, sent, state } = threadsEnv(); const props = env.props;
+  env.context.syncThreads_(); assert.ok(props.get('THREADS_TOKEN_AT')); assert.equal(sent.length, 0);
+  props.set('THREADS_TOKEN_AT', kstOf(Date.now() - 8 * 864e5)); state.refresh = false; state.refreshMessage = `bad token ${TH_TOKEN}`;
+  env.context.syncThreads_();
+  const error = JSON.parse(props.get('THREADS_TOKEN_ERROR')); assert.match(error.message, /bad token …/); assert.ok(!props.get('THREADS_TOKEN_ERROR').includes(TH_TOKEN));
+  assert.equal(props.get('THREADS_TOKEN'), TH_TOKEN); const calls = sent.length; env.context.syncThreads_(); assert.equal(sent.length, calls, '같은 날은 다시 묻지 않는다');
+  props.delete('THREADS_TOKEN_TRY'); state.refresh = true; env.context.syncThreads_();
+  assert.equal(props.get('THREADS_TOKEN'), 'th-token-new'); assert.equal(props.get('THREADS_TOKEN_AT'), kstOf(Date.now())); assert.ok(props.get('THREADS_TOKEN_EXPIRES') > kstOf(Date.now() + 59 * 864e5));
+  assert.equal(props.get('THREADS_TOKEN_ERROR'), undefined);
+  const status = JSON.parse(env.context.doPost({ postData: { contents: JSON.stringify({ action: 'status' }) } }).text).data.threads;
+  assert.deepEqual([status.token, status.user, status.host, status.hosts.net, status.hosts.com], [true, 'hikary.vibe', 'https://graph.threads.net', 'ok', 'ok']);
+  assert.ok(!JSON.stringify(status).includes('th-token'));
+  props.delete('THREADS_TOKEN'); assert.deepEqual(JSON.parse(JSON.stringify(env.context.statusThreads_())), { token: false });
+});
+test('v2.29.0 등록 도구의 예전 entry.json 저장은 스레드 글·사진·게시 ID를 지우지 않고, 이상한 주소·ID는 받지 않는다', () => {
+  const { env, entry, input, set } = threadsEnv();
+  set({ threadsPostId: '9000/9001' });
+  env.context.saveEntry_({ ...sample(), id: input.id, notes: '메모', revision: entry().revision });
+  assert.deepEqual([entry().threads, entry().threadsReply, entry().threadsImages, entry().threadsPostId, entry().notes], [input.threads, input.threadsReply, input.threadsImages, '9000/9001', '메모']);
+  assert.throws(() => env.context.saveEntry_({ ...sample(), threadsImages: 'javascript:alert(1)' }), /스레드 이미지/);
+  assert.throws(() => env.context.saveEntry_({ ...sample(), threadsPostId: '9000/abc' }), /스레드 게시 ID/);
 });

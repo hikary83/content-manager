@@ -11,6 +11,10 @@
 //                                                      and write its address to the row. Again later = replace it (「영상 다시 올려줘」).
 //   node tools/register.mjs cover <entry.json> [png]   v2.9.0 (server): put the full-size cover (default cover.png) on Cloudinary for the
 //                                                      dashboard and 「커버 저장」. Kept for good; again later = replace it.
+//   node tools/register.mjs threads <entry.json> [폴더]  v3.17.0 (server 2.29.0) 스레드: the card news (slide-NN.png — or every PNG/JPG — of the
+//                                                      folder, default beside entry.json, in name order, 2–20, 8MB each) to hikary/threads/<id>/01…,
+//                                                      and 본글 · 첫 답글 (entry.json threads · threadsReply, else 「## 본글」 · 「## 첫 답글」 of
+//                                                      threads.md in the folder) onto the row. Again = replace. Posting is the owner's 「게시」.
 //   node tools/register.mjs studies [all]               v3.7.0 (server 2.16.0): 스터디 links asked for review (all = every row)
 //   node tools/register.mjs study <S12|id> <결과.md> [상태]   write 분석 · 개선 방향 · 결정 · 말머리 (## sections); a new 분석 answers on Slack.
 //                                                      v2.18.0: 결정 lines 「① 반영 — …」 「② 제외 — …」 set the state on the server (반영 · 일부반영 · 보류 · 제외)
@@ -158,6 +162,50 @@ export async function cover(file, png = 'cover.png', send = request) {
   if (check?.coverUrl !== uploaded.secure_url) throw new Error('서버가 커버 주소를 저장하지 않았어요. 서버가 2.9.0인지 확인해주세요.');
   fs.writeFileSync(file, JSON.stringify({ ...entry, revision: saved.revision }, null, 2) + '\n');
   return { url: uploaded.secure_url, bytes: uploaded.bytes, width: uploaded.width, height: uploaded.height };
+}
+
+// v3.17.0 (server 2.29.0) 스레드. Threads takes JPEG · PNG up to 8MB, 2–20 in a carousel, 500 characters a post with emojis counted as
+// their UTF-8 bytes (docs 2026-12-15) — the same count as the server (backend/Threads.js threadsLength_).
+export const threadsLength = text => [...text].reduce((n, ch) => n + (ch.codePointAt(0) > 0xffff ? 4 : 1), 0);
+// threads.md from 컨텐츠팀: the first ``` block under 「## 본글」 and under 「## 첫 답글」.
+export function threadsText(md) {
+  const text = md.replace(/\r/g, '');
+  const pick = name => new RegExp(`^##[ \\t]+${name}[ \\t]*\n[\\s\\S]*?^\`\`\`[^\n]*\n([\\s\\S]*?)^\`\`\``, 'm').exec(text)?.[1].trim() || '';
+  return { threads: pick('본글'), threadsReply: pick('첫 답글') };
+}
+export function threadsFiles(folder) {
+  const images = fs.readdirSync(folder).filter(name => /\.(png|jpe?g)$/i.test(name));
+  const slides = images.filter(name => /^slide-\d+\.(png|jpe?g)$/i.test(name));
+  const files = (slides.length ? slides : images).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(name => path.join(folder, name));
+  if (files.length < 2 || files.length > 20) throw new Error(`스레드 카드뉴스는 2~20장이에요: ${folder}에 ${files.length}장`);
+  for (const file of files) if (fs.statSync(file).size > 8e6) throw new Error(`${path.basename(file)}가 8MB를 넘어요 (Threads 한도).`);
+  return files;
+}
+// Everything is checked before anything goes up: the reply carries this product's 파트너스 링크 (compared as text, never opened) and the 고지.
+export function threadsCheck({ threads, threadsReply }, affiliateUrl = '') {
+  if (!threads || !threadsReply) throw new Error('본글 · 첫 답글이 없어요 — entry.json의 threads · threadsReply나 폴더의 threads.md(## 본글 · ## 첫 답글)에 넣어요.');
+  for (const [name, text] of [['본글', threads], ['첫 답글', threadsReply]]) if (threadsLength(text) > 500) throw new Error(`스레드 ${name}이 500자를 넘어요 (${threadsLength(text)}자).`);
+  if (!threadsReply.includes('쿠팡 파트너스')) throw new Error('첫 답글에 쿠팡 파트너스 고지 문구가 없어요.');
+  if (affiliateUrl ? !threadsReply.includes(affiliateUrl) : !/https:\/\/\S/.test(threadsReply)) throw new Error(affiliateUrl ? '첫 답글의 링크가 이 상품의 파트너스 링크(entry.json affiliateUrl)와 달라요.' : '첫 답글에 링크가 없어요.');
+}
+export async function threadsUpload(file, folder, { send = request, put = cloudinary } = {}) {
+  const entry = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!entry.id) throw new Error('먼저 save로 등록해주세요.');
+  const dir = folder || path.dirname(file);
+  const md = path.join(dir, 'threads.md');
+  const text = entry.threads && entry.threadsReply ? { threads: entry.threads.trim(), threadsReply: entry.threadsReply.trim() } : fs.existsSync(md) ? threadsText(fs.readFileSync(md, 'utf8')) : {};
+  threadsCheck(text, entry.affiliateUrl);
+  const files = threadsFiles(dir);
+  const row = (await send('list')).entries.find(item => item.id === entry.id);
+  if (!row) throw new Error('운영대장에서 이 상품을 찾지 못했어요.');
+  if (['예약됨', '업로드완료'].includes(row.threadsStatus)) throw new Error(`스레드가 이미 ${row.threadsStatus}이에요. 바꾸려면 웹에서 기록을 먼저 지워요.`);
+  const urls = [];
+  for (const [i, image] of files.entries()) urls.push((await put(image, 'image', `hikary/threads/${entry.id}/${String(i + 1).padStart(2, '0')}`)).secure_url);
+  const saved = await send('save', { ...row, threadsImages: urls.join('\n'), ...text });
+  const check = (await send('list')).entries.find(item => item.id === entry.id);
+  if (check?.threadsImages !== urls.join('\n') || check?.threadsReply !== text.threadsReply) throw new Error('서버가 스레드 칸을 저장하지 않았어요. 서버가 2.29.0인지 확인해주세요.');
+  fs.writeFileSync(file, JSON.stringify({ ...entry, ...text, revision: saved.revision }, null, 2) + '\n');
+  return { urls, files, ...text, links: (text.threadsReply.match(/https:\/\/\S+/g) || []).length };
 }
 
 // v3.9.0 (server 2.21.0) 초안: the owner watches Lumi's draft in the web (the request row's ▶) instead of guessing from chat files.
@@ -364,6 +412,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (command === 'video' && file) {
     const up = await video(file, process.argv[4]);
     console.log(`video: ${up.url}\n${(up.bytes / 1e6).toFixed(1)}MB · ${up.width}x${up.height} · ${Math.round(up.duration)}s · ${up.videoDate}`);
+  } else if (command === 'threads' && file) {
+    const up = await threadsUpload(file, process.argv[4]);
+    console.log(`threads: ${up.urls.length}장 · 본글 ${threadsLength(up.threads)}자 · 답글 ${threadsLength(up.threadsReply)}자 (링크 ${up.links} · 고지 있음)\n${up.files.map((name, i) => `  ${String(i + 1).padStart(2, '0')} ${path.basename(name)}`).join('\n')}\n${up.urls[0]} …`);
   } else if (command === 'cover' && file) {
     const up = await cover(file, process.argv[4]);
     console.log(`cover: ${up.url}\n${(up.bytes / 1e6).toFixed(2)}MB · ${up.width}x${up.height}`);
@@ -398,7 +449,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const d = await defaults();
     console.log(`템플릿 ${d.template ? `${d.templateName} (${d.template})` : '없음'} · 인스타 ${d.instagramType} · 게시 ${d.publishTime}`);
   } else {
-    console.log('usage: node tools/register.mjs list [out.json] | save <entry.json> | link <coupang url> | requests | request <id> <대기|진행|완료> | request-add <coupang url> [상품명] | draft <요청 id> <contents/폴더> | video <entry.json> [mp4] | cover <entry.json> [png] | template <id> <image|clip.mp4> | template-default | studies [all] | study <S12|id> <결과.md|상태|말머리> [상태] | study-import <카톡.txt> [--save] | longforms | longform <EP> 칸=값 … | longform-thumb <EP> <png> | longform-reserve <EP> "YYYY-MM-DD HH:mm" | plan <No.> <날짜|-> …');
+    console.log('usage: node tools/register.mjs list [out.json] | save <entry.json> | link <coupang url> | requests | request <id> <대기|진행|완료> | request-add <coupang url> [상품명] | draft <요청 id> <contents/폴더> | video <entry.json> [mp4] | cover <entry.json> [png] | threads <entry.json> [폴더] | template <id> <image|clip.mp4> | template-default | studies [all] | study <S12|id> <결과.md|상태|말머리> [상태] | study-import <카톡.txt> [--save] | longforms | longform <EP> 칸=값 … | longform-thumb <EP> <png> | longform-reserve <EP> "YYYY-MM-DD HH:mm" | plan <No.> <날짜|-> …');
     process.exitCode = 1;
   }
 }

@@ -1,12 +1,12 @@
 /* HIKARY only. No credentials or endpoints from kic-worktools. */
-var SERVICE_VERSION = '2.28.0';
-// Columns 1-14 are the original ledger. 15-21 (v1.7.0), 22-27 (v2.2.0), 28-30 (v2.3.0), 31-36 (v2.6.0), 37 (v2.9.0), 38 (v2.10.0), 39-40 (v2.13.0), 41 (v2.15.0) and 42 (v2.27.0) are appended so existing rows never move.
+var SERVICE_VERSION = '2.29.0';
+// Columns 1-14 are the original ledger. 15-21 (v1.7.0), 22-27 (v2.2.0), 28-30 (v2.3.0), 31-36 (v2.6.0), 37 (v2.9.0), 38 (v2.10.0), 39-40 (v2.13.0), 41 (v2.15.0), 42 (v2.27.0) and 43-49 (v2.29.0) are appended so existing rows never move.
 // v2.2.0: one row per product. Instagram columns are the reel; the card news (carousel) has its own upload columns.
 // v2.3.0: KittyChat keyword and DM text, and a small Inpock thumbnail as a data URL. 「카드뉴스 문구」 is no longer filled.
 // v2.6.0: 「게시」 (Publish.js) — the hosted video, the Buffer post of each place and the last publishing errors.
 var LEGACY_HEADER_COUNT = 14;
-var CONTENT_HEADERS = ['콘텐츠 ID', '등록일', '카테고리', '상품명', '원본 링크', '변환 링크', '대본', 'YouTube 게시글', 'YouTube 상태', 'Instagram 게시글', 'Instagram 상태', 'TikTok 게시글', 'TikTok 상태', '비고', '형식', 'YouTube 업로드일', 'YouTube 링크', 'Instagram 업로드일', 'Instagram 링크', 'TikTok 업로드일', 'TikTok 링크', 'Instagram 캐러셀 상태', 'Instagram 캐러셀 업로드일', 'Instagram 캐러셀 링크', '카드뉴스 문구', '인포크 No.', '인포크 타이틀', '키티챗 키워드', '키티챗 DM 문구', '인포크 이미지', '영상 주소', '영상 올린 날', 'YouTube 예약 ID', 'Instagram 예약 ID', 'TikTok 예약 ID', '게시 오류', '커버 이미지', '인스타 형식', '인포크 등록일', '키티챗 연결일', '지표', '예정일'];
-var CONTENT_KEYS = ['id', 'createdAt', 'category', 'productName', 'sourceUrl', 'affiliateUrl', 'script', 'youtube', 'youtubeStatus', 'instagram', 'instagramStatus', 'tiktok', 'tiktokStatus', 'notes', 'format', 'youtubeDate', 'youtubeLink', 'instagramDate', 'instagramLink', 'tiktokDate', 'tiktokLink', 'carouselStatus', 'carouselDate', 'carouselLink', 'carouselScript', 'inpockNo', 'inpockTitle', 'kittyKeyword', 'kittyDm', 'inpockImage', 'videoUrl', 'videoDate', 'youtubePostId', 'instagramPostId', 'tiktokPostId', 'publishError', 'coverUrl', 'instagramType', 'inpockLinkedAt', 'kittyLinkedAt', 'metrics', 'planDate'];
+var CONTENT_HEADERS = ['콘텐츠 ID', '등록일', '카테고리', '상품명', '원본 링크', '변환 링크', '대본', 'YouTube 게시글', 'YouTube 상태', 'Instagram 게시글', 'Instagram 상태', 'TikTok 게시글', 'TikTok 상태', '비고', '형식', 'YouTube 업로드일', 'YouTube 링크', 'Instagram 업로드일', 'Instagram 링크', 'TikTok 업로드일', 'TikTok 링크', 'Instagram 캐러셀 상태', 'Instagram 캐러셀 업로드일', 'Instagram 캐러셀 링크', '카드뉴스 문구', '인포크 No.', '인포크 타이틀', '키티챗 키워드', '키티챗 DM 문구', '인포크 이미지', '영상 주소', '영상 올린 날', 'YouTube 예약 ID', 'Instagram 예약 ID', 'TikTok 예약 ID', '게시 오류', '커버 이미지', '인스타 형식', '인포크 등록일', '키티챗 연결일', '지표', '예정일', '스레드 게시글', '스레드 답글', '스레드 이미지', '스레드 상태', '스레드 업로드일', '스레드 링크', '스레드 게시 ID'];
+var CONTENT_KEYS = ['id', 'createdAt', 'category', 'productName', 'sourceUrl', 'affiliateUrl', 'script', 'youtube', 'youtubeStatus', 'instagram', 'instagramStatus', 'tiktok', 'tiktokStatus', 'notes', 'format', 'youtubeDate', 'youtubeLink', 'instagramDate', 'instagramLink', 'tiktokDate', 'tiktokLink', 'carouselStatus', 'carouselDate', 'carouselLink', 'carouselScript', 'inpockNo', 'inpockTitle', 'kittyKeyword', 'kittyDm', 'inpockImage', 'videoUrl', 'videoDate', 'youtubePostId', 'instagramPostId', 'tiktokPostId', 'publishError', 'coverUrl', 'instagramType', 'inpockLinkedAt', 'kittyLinkedAt', 'metrics', 'planDate', 'threads', 'threadsReply', 'threadsImages', 'threadsStatus', 'threadsDate', 'threadsLink', 'threadsPostId'];
 // 「예약됨」·「오류」 are set by 「게시」 and the result check (Publish.js); the upload dialog may still set any of them by hand.
 var CONTENT_STATUSES = ['미업로드', '업로드완료', '보류', '예약됨', '오류'];
 // Written by tools/register.mjs video and Publish.js. A save that leaves one out keeps what the sheet has (entry.json never carries them).
@@ -18,10 +18,13 @@ var CONTENT_STATUSES = ['미업로드', '업로드완료', '보류', '예약됨'
 // v2.15.0: 「지표」 — Buffer's post numbers (views, reactions, …) as JSON, read once a day by syncPublishing (Publish.js).
 // v2.27.0: 「예정일」 — the day a product made in a batch is meant to go out (YYYY-MM-DD, empty = none). Set in the ✎ window or with
 // tools/register.mjs plan; an entry.json may carry it. The web ignores it once a place is 예약됨 or 업로드완료.
-var MANAGED_KEYS = ['videoUrl', 'videoDate', 'youtubePostId', 'instagramPostId', 'tiktokPostId', 'publishError', 'coverUrl', 'instagramType', 'inpockLinkedAt', 'kittyLinkedAt', 'metrics', 'planDate'];
+// v2.29.0 스레드 (Threads.js): 「스레드 게시글」·「스레드 답글」 (the post and its first reply — 파트너스 링크 + 고지), 「스레드 이미지」 (the card news
+// on Cloudinary, one address a line — tools/register.mjs threads) and 「스레드 게시 ID」 (「본글 ID」 or 「본글 ID/답글 ID」) are kept when a save
+// leaves them out, so an older entry.json cannot wipe them; '' empties. Status · date · link are an upload place like the others.
+var MANAGED_KEYS = ['videoUrl', 'videoDate', 'youtubePostId', 'instagramPostId', 'tiktokPostId', 'publishError', 'coverUrl', 'instagramType', 'inpockLinkedAt', 'kittyLinkedAt', 'metrics', 'planDate', 'threads', 'threadsReply', 'threadsImages', 'threadsPostId'];
 var INSTAGRAM_TYPES = ['릴스', '캐러셀'];
 var CONTENT_FORMATS = ['쇼츠', '캐러셀']; // only rows made before v2.2.0 carry a format
-var UPLOAD_PLATFORMS = ['youtube', 'instagram', 'tiktok', 'carousel'];
+var UPLOAD_PLATFORMS = ['youtube', 'instagram', 'tiktok', 'carousel', 'threads'];
 
 // Run only in the NEW project. No sheet writes; existing properties are preserved.
 function initializeProject() {
@@ -47,7 +50,7 @@ function doPost(event) {
     var data;
     if (action === 'login') data = login_(payload);
     else if (action === 'logout') { if (who !== 'session') throw userError_('브라우저에서 로그인한 세션만 로그아웃할 수 있어요.'); data = logout_(input.token, payload); }
-    else if (action === 'status') { getContentSheet_(); data = { version: SERVICE_VERSION, aiConfigured: !!PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY'), coupang: coupangStatus_(), publishing: publishStatus_(), settings: statusSettings_(), cloudinary: statusCloudinary_() }; } // v2.22.0 settings (Settings.js) · v2.23.0 Cloudinary usage (Publish.js)
+    else if (action === 'status') { getContentSheet_(); data = { version: SERVICE_VERSION, aiConfigured: !!PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY'), coupang: coupangStatus_(), publishing: publishStatus_(), settings: statusSettings_(), cloudinary: statusCloudinary_(), threads: statusThreads_() }; } // v2.22.0 settings (Settings.js) · v2.23.0 Cloudinary usage (Publish.js) · v2.29.0 스레드 account and token (Threads.js)
     else if (action === 'list') data = { entries: readEntries_() };
     else if (action === 'save') data = saveEntry_(payload);
     else if (action === 'delete') data = deleteEntry_(payload);
@@ -138,7 +141,7 @@ function validateEntry_(input) {
     if (link) entry[platform + 'Status'] = '업로드완료';
   });
   // v2.6.0: managed fields are checked for shape only; saveEntry_ fills the ones left out. Publish.js decides what may be posted.
-  MANAGED_KEYS.forEach(function(key) { if (input[key] !== undefined) entry[key] = field_(input[key], key === 'videoDate' ? 16 : key === 'videoUrl' || key === 'coverUrl' || key === 'publishError' ? 2000 : key === 'metrics' ? 4000 : 64); });
+  MANAGED_KEYS.forEach(function(key) { if (input[key] !== undefined) entry[key] = field_(input[key], key === 'videoDate' ? 16 : key === 'videoUrl' || key === 'coverUrl' || key === 'publishError' ? 2000 : key === 'metrics' || key === 'threadsImages' ? 4000 : key === 'threads' || key === 'threadsReply' ? 2000 : 64); });
   if (entry.videoUrl && !/^https:\/\/[^\s@]+\.[^\s]+$/i.test(entry.videoUrl)) throw userError_('영상 주소는 https 주소로 입력해주세요.');
   if (entry.coverUrl && !/^https:\/\/res\.cloudinary\.com\/[a-z0-9_-]+\/image\/upload\/[A-Za-z0-9_\/.,-]+$/.test(entry.coverUrl)) throw userError_('커버 이미지는 Cloudinary 이미지 주소만 받아요.');
   if (entry.metrics && !/^\{.*\}$/.test(entry.metrics)) throw userError_('지표는 서버가 채우는 칸이에요.');
@@ -146,6 +149,8 @@ function validateEntry_(input) {
   ['inpockLinkedAt', 'kittyLinkedAt'].forEach(function(key) { if (entry[key] && !/^\d{4}-\d{2}-\d{2}$/.test(entry[key])) throw userError_('인포크·키티챗 날짜는 YYYY-MM-DD 형식이어야 해요.'); });
   if (entry.planDate && !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(entry.planDate)) throw userError_('게시 예정일은 YYYY-MM-DD 형식이어야 해요.');
   if (entry.videoDate && !/^\d{4}-\d{2}-\d{2}( ([01]\d|2[0-3]):[0-5]\d)?$/.test(entry.videoDate)) throw userError_('영상 올린 날은 YYYY-MM-DD HH:mm 형식이어야 해요.');
+  if (entry.threadsImages && !entry.threadsImages.split('\n').every(function(url) { return /^https:\/\/res\.cloudinary\.com\/[a-z0-9_-]+\/image\/upload\/[A-Za-z0-9_\/.,-]+$/.test(url.trim()); })) throw userError_('스레드 이미지는 Cloudinary 이미지 주소만 받아요 (줄마다 하나).');
+  if (entry.threadsPostId && !/^\d+(\/\d+)?$/.test(entry.threadsPostId)) throw userError_('스레드 게시 ID 형식이 올바르지 않아요.');
   ['youtubePostId', 'instagramPostId', 'tiktokPostId'].forEach(function(key) { if (entry[key] && !/^[A-Za-z0-9_-]+$/.test(entry[key])) throw userError_('예약 ID 형식이 올바르지 않아요.'); });
   return entry;
 }

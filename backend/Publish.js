@@ -9,7 +9,8 @@
  * v2.15.0: once a day (after METRICS_HOUR) the same trigger reads every posted place's numbers in one call (「지표」), every
  * Buffer answer's RateLimit header is kept for the web (BUFFER_QUOTA), and 「too many」 rests as long as Buffer's Retry-After says. */
 var PUBLISH_PLATFORMS = ['youtube', 'instagram', 'tiktok']; // Buffer channel `service` names are the same words
-var PUBLISH_LABELS = { youtube: 'YouTube', instagram: '인스타 릴스', tiktok: 'TikTok' };
+// v2.29.0: 스레드 is no Buffer channel — 「게시」 records it and Threads.js posts it; its 「게시 오류」 line starts 「스레드: 」.
+var PUBLISH_LABELS = { youtube: 'YouTube', instagram: '인스타 릴스', tiktok: 'TikTok', threads: '스레드' };
 var VIDEO_KEEP_DAYS = 30;
 var COVER_OFFSET_MS = 3000; // Instagram and TikTok take a frame for the cover; Buffer cannot send cover.png as a video cover
 function carouselProduct_(entry) { return entry.instagramType === '캐러셀'; }
@@ -253,7 +254,8 @@ function createBufferPost_(entry, platform, channelId, dueAt) {
 function publish_(input) {
   checkPublishCode_(input.code);
   var platforms = Array.isArray(input.platforms) ? input.platforms : [];
-  if (!platforms.length || platforms.some(function(p, i) { return PUBLISH_PLATFORMS.indexOf(p) < 0 || platforms.indexOf(p) !== i; })) throw userError_('올릴 곳을 골라주세요.');
+  if (!platforms.length || platforms.some(function(p, i) { return (PUBLISH_PLATFORMS.indexOf(p) < 0 && p !== 'threads') || platforms.indexOf(p) !== i; })) throw userError_('올릴 곳을 골라주세요.');
+  var buffered = platforms.filter(function(p) { return p !== 'threads'; }); // the video places; 스레드 needs no video (v2.29.0)
   var due = new Date(String(input.dueAt || ''));
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(input.dueAt || '')) || isNaN(due.getTime())) throw userError_('예약 날짜와 시간을 확인해주세요.');
   if (due.getTime() < Date.now() + 2 * 60000) throw userError_('예약 시간은 지금부터 2분 뒤 이후로 골라주세요.');
@@ -272,11 +274,17 @@ function publish_(input) {
       entry.instagramType = input.instagramType;
     }
     if (platforms.indexOf('instagram') >= 0 && carouselProduct_(entry)) throw userError_('이 상품은 인스타 캐러셀이라 릴스로 예약하지 않아요. 캐러셀은 직접 올려요.');
-    if (!videoPublicId_(entry.videoUrl)) throw userError_('게시할 영상이 없어요. 루미에게 「No.' + (entry.inpockNo || '○○○') + ' 영상 올려줘」라고 해 주세요.');
+    if (buffered.length && !videoPublicId_(entry.videoUrl)) throw userError_('게시할 영상이 없어요. 루미에게 「No.' + (entry.inpockNo || '○○○') + ' 영상 올려줘」라고 해 주세요.');
     platforms.forEach(function(p) { if (['업로드완료', '예약됨'].indexOf(entry[p + 'Status']) >= 0) throw userError_(PUBLISH_LABELS[p] + '은(는) 이미 ' + entry[p + 'Status'] + '이에요.'); });
-    var channels = bufferChannels_(); var results = {};
+    var channels = buffered.length ? bufferChannels_() : {}; var results = {};
     // Each place on its own: a failure is recorded as 「오류」 and the others still go ahead.
     platforms.forEach(function(p) {
+      if (p === 'threads') { // v2.29.0: checked and recorded now, posted by syncThreads_ once the time has passed (the API cannot schedule)
+        var problem = threadsProblem_(entry);
+        if (problem) { results.threads = { ok: false, error: problem }; return; } // nothing was asked of Threads: the place stays as it was
+        entry.threadsStatus = '예약됨'; entry.threadsDate = kst_(due); entry.threadsLink = ''; entry.threadsPostId = '';
+        setPublishError_(entry, 'threads', ''); results.threads = { ok: true }; return;
+      }
       try {
         // The record says not posted, but Buffer may still hold an earlier post (record cleared by hand): never post twice.
         var earlier = entry[p + 'PostId'] ? bufferPost_(entry[p + 'PostId']) : null;
@@ -302,6 +310,7 @@ function syncPublishing() {
   try { syncStudy_(); } catch (_) {} // v2.16.0: Slack #스터디 first (Study.js) — nothing to do with Buffer, so it runs while Buffer rests too
   try { syncDrafts_(); } catch (_) {} // v2.21.0: drafts of done or old requests leave Cloudinary (Requests.js) — no Buffer either
   try { syncLongform_(); } catch (_) {} // v2.28.0: 롱폼 links of EPs just gone public (Longform.js) — YouTube, not Buffer; its own errors are kept there
+  try { syncThreads_(); } catch (_) {} // v2.29.0: 스레드 posts whose time has passed and the token's refresh (Threads.js) — no Buffer; errors stay on the row
   if (bufferLimitedAt_()) return; // resting after Buffer's 「too many」; the first run after the hour catches up
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return; // a save is running; the next run catches up

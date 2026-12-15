@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {save,draft,shrinkVideo,defaults,requestAdd,template,request} from '../tools/register.mjs';
+import {save,draft,shrinkVideo,defaults,requestAdd,template,request,threadsText,threadsFiles,threadsCheck,threadsUpload} from '../tools/register.mjs';
 // Point the default endpoint at a test address so no test can reach the real server.
 const code = fs.readFileSync(new URL('../docs/js/config.js',import.meta.url),'utf8').replace(/apiUrl: '[^']*'/,"apiUrl: 'https://script.google.com/macros/s/test-default/exec'");
 function client(fetch,signal=AbortSignal) { const logs=[]; const window={}; const context=vm.createContext({window,fetch,crypto:{randomUUID},performance,AbortSignal:signal,setTimeout,console:{info:(...values)=>logs.push(values)}});vm.runInContext(code,context);return {api:window.HikaryApi,logs}; }
@@ -191,7 +191,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.16\.1"><\/script><script src="js\/app\.js\?v=3\.16\.1">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.17\.0"><\/script><script src="js\/app\.js\?v=3\.17\.0">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -347,4 +347,24 @@ test('v3.15.0 · v3.15.2 목록 정렬: 처음은 날짜 순 ▼ · 날짜 없�
   assert.match(app, /const scheduled = scheduledOf\(row\);/, '칸에 보이는 날짜와 같은 규칙');
   assert.match(app, /head\.dataset\.sort !== 'reg' \? -listSort\.dir : -1 \};\s*listPage = 0; renderList\(\);/, '같은 머리글은 뒤집기, 바꾸면 1쪽');
   assert.match(app, /\$\('entries'\)\.replaceChildren\(\.\.\.\(at === 0 \? reqs : \[\]\)\.map\(requestRow\)/, '요청 줄은 1쪽 맨 위');
+});test('v3.17.0 threads 명령은 threads.md 글과 slide 사진을 검사한 뒤 차례대로 올리고 운영대장 스레드 칸에 넣는다',async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hikary-threads-'));const file=path.join(dir,'entry.json');const LINK='https://link.coupang.com/a/abc';
+  const REPLY=`여기서 봐요 👇\n${LINK}\n\n이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.`;
+  try{
+    fs.writeFileSync(path.join(dir,'threads.md'),`# 288\n\n## 본글\n\n\`\`\`\n대천항이 한눈에! 🌊\n\n#대천여행\n\`\`\`\n\n## 첫 답글\n\n\`\`\`text\n${REPLY}\n\`\`\`\n`);
+    assert.deepEqual(threadsText(fs.readFileSync(path.join(dir,'threads.md'),'utf8')),{threads:'대천항이 한눈에! 🌊\n\n#대천여행',threadsReply:REPLY});
+    for(const name of ['slide-10.png','slide-2.png','slide-1.png','cover.png'])fs.writeFileSync(path.join(dir,name),'x');
+    assert.deepEqual(threadsFiles(dir).map(f=>path.basename(f)),['slide-1.png','slide-2.png','slide-10.png'],'slide만, 숫자 순서');
+    assert.throws(()=>threadsCheck({threads:'글',threadsReply:REPLY.replace('쿠팡 파트너스','파트너스')},LINK),/고지/);
+    assert.throws(()=>threadsCheck({threads:'글',threadsReply:REPLY},'https://link.coupang.com/a/other'),/파트너스 링크/);
+    assert.throws(()=>threadsCheck({threads:'가'.repeat(498)+'🌊',threadsReply:REPLY},LINK),/502자/);
+    fs.writeFileSync(file,JSON.stringify({id:'e1',affiliateUrl:LINK,revision:'r1'}));
+    let row={id:'e1',threadsStatus:'미업로드',revision:'r1'};const put=[];const saves=[];
+    const send=async(action,payload)=>{if(action==='list')return {entries:[row]};saves.push(payload);row={...payload,revision:'r2'};return {id:'e1',revision:'r2'};};
+    const result=await threadsUpload(file,dir,{send,put:async(f,kind,id)=>{put.push([path.basename(f),kind,id]);return {secure_url:`https://res.cloudinary.com/c/image/upload/${id}.png`};}});
+    assert.deepEqual(put,[['slide-1.png','image','hikary/threads/e1/01'],['slide-2.png','image','hikary/threads/e1/02'],['slide-10.png','image','hikary/threads/e1/03']]);
+    assert.equal(saves[0].threadsImages.split('\n').length,3);assert.equal(saves[0].threadsReply,REPLY);assert.equal(result.links,1);
+    assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).revision,'r2');
+    row={...row,threadsStatus:'예약됨'};await assert.rejects(threadsUpload(file,dir,{send,put:async()=>assert.fail('올리면 안 된다')}),/이미 예약됨/);
+  }finally{fs.rmSync(dir,{recursive:true});}
 });
