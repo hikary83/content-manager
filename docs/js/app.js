@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  // v3.17.2 (2026-12-15): a product line in a month cell opens its ✎ window (롱폼 its EP page); the rest of the cell still picks the day.
   // v3.17.1 (2026-12-15): 스레드 card news beside the cover (‹ › and 1/6) and a big view with swipe · ← → · Esc, also from the SNS-tab cards.
   // v3.17.0 (server 2.29.0, 2026-12-15): 스레드 — card news + first reply (파트너스 링크 + 고지) through the server's Threads API. A place for
   //   products with card news on Cloudinary (「스레드 이미지」); 「게시」 records the time and the server posts within 10 minutes of it.
@@ -448,11 +449,13 @@
     for (let i = 0; i < 42; i++) {
       const date = addDays(start, i); const day = dayKey(date); const inMonth = date.getMonth() === first.getMonth();
       if (i % 7 === 0 && i >= 28 && !inMonth) break; // no row that is all next month
-      const cell = button('', () => { selectedDay = day; renderCalendar(); }, `cell${inMonth ? '' : ' out'}${day < today() ? ' past' : ''}${day === today() ? ' today' : ''}${day === selectedDay ? ' sel' : ''}`);
+      // v3.17.2: one button per cell (no button inside a button) — a click that lands on a line opens it; the day is picked either way,
+      // so the right card shows that day after the ✎ window closes. Keyboard: pick the day, then its card on the right.
+      const cell = button('', click => { const mini = click.target.closest('.mini'); selectedDay = day; renderCalendar(); mini?.open(); }, `cell${inMonth ? '' : ' out'}${day < today() ? ' past' : ''}${day === today() ? ' today' : ''}${day === selectedDay ? ' sel' : ''}`);
       cell.append(element('span', 'd', date.getDate() === 1 ? `${date.getMonth() + 1}.1` : String(date.getDate())));
       if (shortsOn(list, day).length > 1) { cell.classList.add('clash'); cell.append(element('span', 'clash-tag', '겹침')); }
       const items = eventsOn(list, day);
-      for (const event of items.slice(0, 3)) { const mini = element('span', `mini ${event.long ? 'long ' : ''}${event.state}`); mini.append(event.long ? longThumb(event.long) : thumb(event.row), element('span', '', event.long ? epName(event.long.ep) : event.row.inpockNo ? `No.${event.row.inpockNo}` : event.row.productName), element('i')); cell.append(mini); }
+      for (const event of items.slice(0, 3)) { const mini = element('span', `mini ${event.long ? 'long ' : ''}${event.state}`); mini.open = event.long ? () => { location.hash = `#longform/${event.long.ep}`; } : () => openDetail(event.row); mini.append(event.long ? longThumb(event.long) : thumb(event.row), element('span', '', event.long ? epName(event.long.ep) : event.row.inpockNo ? `No.${event.row.inpockNo}` : event.row.productName), element('i')); cell.append(mini); }
       if (items.length > 3) cell.append(element('span', 'more', `+${items.length - 3}`));
       if (!shortsOn(list, day).length && inMonth && day >= today()) cell.append(element('span', 'plus', '＋'));
       cells.push(cell);

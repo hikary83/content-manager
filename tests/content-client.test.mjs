@@ -191,7 +191,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.17\.1"><\/script><script src="js\/app\.js\?v=3\.17\.1">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.17\.2"><\/script><script src="js\/app\.js\?v=3\.17\.2">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -376,4 +376,10 @@ test('v3.17.1 ✎ 스레드 칸은 카드뉴스가 있을 때만 커버 옆에 �
   assert.match(app,/const open = button\('', \(\) => openThreadsView\(i\), ''\);/,'SNS 탭 그림은 type=button (✎ 폼을 보내지 않는다)');
   assert.match(app,/\{ ArrowLeft: -1, ArrowRight: 1 \}\[event\.key\]/);
   assert.match(app,/const allUp = publishOf\(row\)\.filter\(\(\[key\]\) => key !== 'threads'\)\.every/);
+});
+test('v3.17.2 월간 칸의 상품 줄은 ✎ 창(롱폼은 EP 화면)을 열고, 칸은 버튼 하나 그대로 그날을 고른다',()=>{
+  const app=fs.readFileSync(new URL('../docs/js/app.js',import.meta.url),'utf8');
+  assert.match(app,/const cell = button\('', click => \{ const mini = click\.target\.closest\('\.mini'\); selectedDay = day; renderCalendar\(\); mini\?\.open\(\); \}/);
+  assert.match(app,/const mini = element\('span', `mini /,'줄은 span — 버튼 안에 버튼을 넣지 않는다');
+  assert.match(app,/mini\.open = event\.long \? \(\) => \{ location\.hash = `#longform\/\$\{event\.long\.ep\}`; \} : \(\) => openDetail\(event\.row\);/);
 });
