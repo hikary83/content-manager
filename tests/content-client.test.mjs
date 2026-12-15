@@ -191,7 +191,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.17\.0"><\/script><script src="js\/app\.js\?v=3\.17\.0">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.17\.1"><\/script><script src="js\/app\.js\?v=3\.17\.1">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -367,4 +367,13 @@ test('v3.15.0 · v3.15.2 목록 정렬: 처음은 날짜 순 ▼ · 날짜 없�
     assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).revision,'r2');
     row={...row,threadsStatus:'예약됨'};await assert.rejects(threadsUpload(file,dir,{send,put:async()=>assert.fail('올리면 안 된다')}),/이미 예약됨/);
   }finally{fs.rmSync(dir,{recursive:true});}
+});
+test('v3.17.1 ✎ 스레드 칸은 카드뉴스가 있을 때만 커버 옆에 서고, 크게 보기는 SNS 탭 그림에서도 열리며, 영상 문구는 스레드를 빼고 센다',()=>{
+  const html=fs.readFileSync(new URL('../docs/index.html',import.meta.url),'utf8');const app=fs.readFileSync(new URL('../docs/js/app.js',import.meta.url),'utf8');
+  assert.match(html,/<div id="d-threadsShot" class="shot th-shot" hidden><button id="d-threadsOpen" type="button"/);
+  assert.match(html,/<dialog id="threadsView" class="lb"[^>]*><div id="threadsTrack" class="lb-track"><\/div>/);
+  assert.match(app,/shot\.hidden = !list\.length; shot\.parentNode\.classList\.toggle\('three', list\.length > 0\);/,'그림이 없으면 두 칸 그대로');
+  assert.match(app,/const open = button\('', \(\) => openThreadsView\(i\), ''\);/,'SNS 탭 그림은 type=button (✎ 폼을 보내지 않는다)');
+  assert.match(app,/\{ ArrowLeft: -1, ArrowRight: 1 \}\[event\.key\]/);
+  assert.match(app,/const allUp = publishOf\(row\)\.filter\(\(\[key\]\) => key !== 'threads'\)\.every/);
 });

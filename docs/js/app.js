@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  // v3.17.1 (2026-12-15): 스레드 card news beside the cover (‹ › and 1/6) and a big view with swipe · ← → · Esc, also from the SNS-tab cards.
   // v3.17.0 (server 2.29.0, 2026-12-15): 스레드 — card news + first reply (파트너스 링크 + 고지) through the server's Threads API. A place for
   //   products with card news on Cloudinary (「스레드 이미지」); 「게시」 records the time and the server posts within 10 minutes of it.
   // v3.7.0 (server 2.16.0, 2026-11-14): 「스터디」 — links to learn from (Slack #스터디 or pasted), S numbers, 검토 요청, Lumi's 분석·결정.
@@ -702,13 +703,40 @@
     for (const key of ['threads', 'threadsReply']) { const n = threadsLength($('d-' + key).value.trim()); const note = $('d-' + key + 'Count'); note.textContent = `${n} / 500`; note.classList.toggle('over', n > 500); }
   }
   // The card news as Threads will get it, in order (small copies from Cloudinary).
+  const threadsAt_ = (url, width) => coverUrl(url) ? coverAt(url, width + ',q_auto,f_auto') : '';
+  // v3.17.1: the ✎ third shot — shown only when there is card news, so the cover and the inpock image keep their size for the rest.
+  let threadsPage = 0;
+  function threadsShot() {
+    const list = current ? threadsImages(current) : []; const shot = $('d-threadsShot');
+    shot.hidden = !list.length; shot.parentNode.classList.toggle('three', list.length > 0);
+    if (!list.length) return;
+    threadsPage = Math.min(threadsPage, list.length - 1);
+    $('d-threadsImage').src = threadsAt_(list[threadsPage], 'w_400'); $('d-threadsCnt').textContent = `${threadsPage + 1}/${list.length}`;
+  }
+  const threadsStep = d => () => { const n = threadsImages(current).length; threadsPage = (threadsPage + d + n) % n; threadsShot(); };
+  $('d-threadsPrev').onclick = threadsStep(-1); $('d-threadsNext').onclick = threadsStep(1);
+  $('d-threadsOpen').onclick = () => openThreadsView(threadsPage);
+  // The big view: one scroll-snap track (a phone swipes), ‹ › and ← → on a PC, Esc closes (the dialog's own).
+  const track = $('threadsTrack');
+  const viewAt = () => Math.round(track.scrollLeft / (track.clientWidth || 1));
+  const viewGo = d => track.scrollTo({ left: Math.max(0, Math.min(track.children.length - 1, viewAt() + d)) * track.clientWidth, behavior: 'smooth' });
+  track.onscroll = () => { $('threadsViewCount').textContent = `${viewAt() + 1} / ${track.children.length}`; };
+  function openThreadsView(at) {
+    const list = threadsImages(current); if (!list.length) return;
+    track.replaceChildren(...list.map((url, i) => Object.assign(element('img'), { src: threadsAt_(url, 'w_1080'), alt: `${i + 1}장` })));
+    $('threadsView').showModal(); track.scrollLeft = at * track.clientWidth; track.onscroll();
+  }
+  $('threadsViewPrev').onclick = () => viewGo(-1); $('threadsViewNext').onclick = () => viewGo(1);
+  $('threadsViewClose').onclick = () => $('threadsView').close();
+  $('threadsView').onclick = event => { if (event.target === $('threadsView')) $('threadsView').close(); };
+  $('threadsView').onkeydown = event => { const d = { ArrowLeft: -1, ArrowRight: 1 }[event.key]; if (d) { event.preventDefault(); viewGo(d); } };
   function threadsStrip(row) {
     const list = threadsImages(row);
     if (!list.length) return [element('small', 'dim', `카드뉴스를 아직 안 올렸어요 — 루미에게 「No.${row.inpockNo || '○○○'} 스레드 올려줘」`)];
-    return [...list.map((url, i) => { const img = element('img'); img.src = coverUrl(url) ? coverAt(url, 'w_120,q_auto,f_auto') : ''; img.alt = `${i + 1}장`; img.loading = 'lazy'; return img; }), element('small', 'dim', `${list.length}장`)];
+    return [...list.map((url, i) => { const img = element('img'); img.src = threadsAt_(url, 'w_120'); img.alt = `${i + 1}장`; img.loading = 'lazy'; const open = button('', () => openThreadsView(i), ''); open.setAttribute('aria-label', `${i + 1}장 크게 보기`); open.append(img); return open; }), element('small', 'dim', `${list.length}장 · 누르면 크게`)];
   }
   function openDetail(row, place = '') {
-    current = row; dirty = false; focusPlace = place; openRecord = place === 'carousel' && (row.carouselStatus || '미업로드') === '미업로드' ? 'carousel' : '';
+    current = row; dirty = false; focusPlace = place; threadsPage = 0; openRecord = place === 'carousel' && (row.carouselStatus || '미업로드') === '미업로드' ? 'carousel' : '';
     showTab(place && place !== 'carousel' ? 'sns' : detailTab);
     for (const key of TEXT_KEYS) $('d-' + key).value = row[key] || '';
     for (const [key, , verb] of LINKS) { const day = row[key + 'LinkedAt'] || ''; $('d-' + key + 'Linked').checked = !!day; $('d-' + key + 'LinkedAt').textContent = day ? `${shortDate(day)} ${verb}` : ''; }
@@ -724,6 +752,7 @@
     $('d-coverImage').hidden = $('d-coverSave').hidden = !cover; $('d-coverNone').hidden = !!cover;
     if (cover) { $('d-coverImage').src = coverSmall(cover); $('d-coverSave').href = coverFile(cover, row); } else $('d-coverImage').removeAttribute('src');
     stopSideVideo(); $('d-coverPlay').hidden = !playable(row.videoUrl); // v3.9.0: ▶ while the video waits to be posted
+    threadsShot();
     $('d-inpockImage').hidden = $('d-inpockSave').hidden = !image; $('d-inpockNone').hidden = !!image;
     $('d-inpockImage').src = image; $('d-inpockSave').href = image || '#';
     $('d-inpockSave').download = `inpock-${row.inpockNo || 'image'}.${image.startsWith('data:image/png') ? 'png' : 'jpg'}`;
@@ -739,7 +768,7 @@
     for (const type of ['릴스', '캐러셀']) seg.append(Object.assign(button(type, () => { if (type !== igType(row)) saveIg(type); }, type === igType(row) ? 'on' : ''), { disabled: igLocked(row) }));
     $('igType').replaceChildren(element('small', '', '인스타 형식'), seg);
     $('igType').title = igLocked(row) ? '인스타에 이미 올렸거나 예약해서 바꿀 수 없어요' : '릴스는 영상을 「게시」로, 캐러셀은 카드뉴스를 직접 올려요';
-    const allUp = publishOf(row).every(([key]) => settledPlace(row[key + 'Status']));
+    const allUp = publishOf(row).filter(([key]) => key !== 'threads').every(([key]) => settledPlace(row[key + 'Status'])); // v3.17.1: 스레드 needs no video
     $('detailVideo').textContent = row.videoUrl ? `게시할 영상 있음 · ${row.videoDate} 올림` : allUp ? '영상은 다 올라가서 지웠어요' : '게시할 영상 없음 — 루미에게 「영상 올려줘」';
   }
   // v3.14.0: under the ✎ 예정일 box — another product the same day (one short a day), or what an empty box means.

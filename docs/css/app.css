@@ -126,6 +126,7 @@ h1 .right{margin-left:auto;display:flex;gap:8px}
 .pf.threads{background:#000;box-shadow:inset 0 0 0 1px #444} /* v3.17.0 */
 .tcount.over{color:var(--err);font-weight:700}
 .th-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0 12px}
+.th-strip button{padding:0;border:0;background:none;cursor:zoom-in;line-height:0} /* v3.17.1: a card opens the big view */
 .th-strip img{width:54px;aspect-ratio:4/5;object-fit:cover;border-radius:4px;background:var(--line)}
 .th-strip .dim{color:var(--dim);font-size:12px}
 .pf.none{opacity:.3;filter:grayscale(1)}
@@ -303,6 +304,29 @@ dialog.detail{width:min(1140px,calc(100vw - 24px))}
 .shot .none{font-size:11px;color:var(--dim);text-align:center;padding:6px}
 /* v3.9.0: ▶ on the cover while the video waits to be posted; playing, the cover row becomes the video (9:16) */
 .play{position:absolute;inset:0;margin:auto;width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.6);color:#fff;font-size:18px;border:1.5px solid rgba(255,255,255,.75);padding-left:3px;cursor:pointer;z-index:1}
+/* v3.17.1 스레드: a third shot (4:5) when the card news is on Cloudinary — 12.8fr keeps all three the same height. The cover cell
+   gets narrow (54px at a 1024 window), so its ▶ goes to the bottom-left corner and ⤓ stays top-right: opposite corners never touch */
+.media.three{grid-template-columns:minmax(0,9fr) minmax(0,16fr) minmax(0,12.8fr);gap:8px}
+.media.three .dl{top:5px;right:5px;width:24px;height:24px}
+.media.three .dl svg{width:13px;height:13px}
+.media.three .play{inset:auto auto 5px 5px;margin:0;width:28px;height:28px;font-size:11px;padding-left:2px}
+.th-shot{aspect-ratio:4/5}
+.th-open{position:absolute;inset:0;padding:0;border:0;background:none;cursor:zoom-in}
+.th-badge,.th-cnt{position:absolute;font-size:10px;font-weight:700;color:#fff;border-radius:3px;padding:0 4px;pointer-events:none}
+.th-badge{left:5px;top:5px;background:#000;border:1px solid #444}
+.th-cnt{right:5px;bottom:5px;background:rgba(0,0,0,.6)}
+.th-prev,.th-next{position:absolute;top:50%;transform:translateY(-50%);width:22px;height:30px;border:0;border-radius:4px;background:rgba(0,0,0,.55);color:#fff;font-size:16px;line-height:1;cursor:pointer;padding:0}
+.th-prev{left:3px}.th-next{right:3px}
+/* the big view: one scroll-snap track — a phone swipes, a PC uses ‹ › or ← → */
+dialog.lb{width:min(560px,100vw);max-width:100vw;height:min(760px,100dvh);max-height:100dvh;padding:0;border:0;background:#000;border-radius:12px;overflow:hidden}
+dialog.lb::backdrop{background:rgba(0,0,0,.85)}
+.lb-track{display:flex;width:100%;height:100%;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+.lb-track::-webkit-scrollbar{display:none}
+.lb-track img{flex:0 0 100%;width:100%;height:100%;object-fit:contain;scroll-snap-align:center}
+.lb-x,.lb-prev,.lb-next{position:absolute;border:0;background:rgba(0,0,0,.55);color:#fff;border-radius:50%;width:40px;height:40px;font-size:20px;cursor:pointer;padding:0}
+.lb-x{top:10px;right:10px;font-size:16px}
+.lb-prev{left:10px;top:50%;transform:translateY(-50%)}.lb-next{right:10px;top:50%;transform:translateY(-50%)}
+.lb-n{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);font-size:12px;font-weight:700;color:#fff;background:rgba(0,0,0,.6);border-radius:10px;padding:2px 10px}
 .media.playing{grid-template-columns:minmax(0,1fr);justify-items:center;gap:8px}
 .media.playing>.shot{display:none}
 .media.playing video{height:min(440px,60dvh);aspect-ratio:9/16;max-width:100%;border-radius:10px;background:#000;display:block}
@@ -567,6 +591,8 @@ h3.q small{font-weight:400;color:var(--dim);font-size:12px}
   .dialog-body,.detail-body .dialog-body{padding-inline:16px}
   .detail-side{padding:0 16px 16px}
   .foot-note{display:none}
+  dialog.lb{width:100vw;height:100dvh;border-radius:0}
+  .lb-prev,.lb-next{display:none} /* a phone swipes */
 }
 
 /* v3.6.0 Buffer 지표: views under each platform mark, numbers under a posted place, Buffer's calls left */
