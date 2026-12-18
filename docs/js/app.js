@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  // v3.17.3 (2026-12-18, server 2.30.0): 「할 일」 says when a day's YouTube is left for a hand upload (Buffer's one-a-day limit), and 「게시」 says when YouTube was pushed a few minutes.
   // v3.17.2 (2026-12-15): a product line in a month cell opens its ✎ window (롱폼 its EP page); the rest of the cell still picks the day.
   // v3.17.1 (2026-12-15): 스레드 card news beside the cover (‹ › and 1/6) and a big view with swipe · ← → · Esc, also from the SNS-tab cards.
   // v3.17.0 (server 2.29.0, 2026-12-15): 스레드 — card news + first reply (파트너스 링크 + 고지) through the server's Threads API. A place for
@@ -652,7 +653,14 @@
     if (cloudHigh()) add(`Cloudinary 크레딧 ${credit(cloudUsage.credits.used)} / ${credit(cloudUsage.credits.limit)} 썼어요 (${Math.round(cloudUsage.credits.percent)}%) — 콘솔에서 확인해 주세요`, link('Cloudinary ↗', 'https://console.cloudinary.com', 'btn sm')); // v3.11.0
     for (const row of rows) {
       const no = row.inpockNo ? `No.${row.inpockNo}` : row.productName;
-      for (const [key, name] of PUBLISH) if (row[key + 'Status'] === '오류') add(`${no} ${name} 게시 오류`, button('보기', () => openDetail(row, key)));
+      for (const [key, name] of PUBLISH) if (row[key + 'Status'] === '오류') {
+        // v3.17.3 (server 2.30.0): Buffer's one-YouTube-a-day limit — the server left this day's YouTube for a hand upload.
+        const reason = errorFor(row, key); const day = (row[key + 'Date'] || '').slice(0, 10);
+        if (key === 'youtube' && reason.startsWith('직접 올려 주세요')) {
+          add(`${no} ${day === today() ? '오늘' : day === dayKey(addDays(new Date(), 1)) ? '내일' : shortDate(day)} 유튜브는 직접 올려 주세요 (Buffer 하루 한도)`, button('보기', () => openDetail(row, key)));
+          items.at(-1).title = reason;
+        } else add(`${no} ${name} 게시 오류`, button('보기', () => openDetail(row, key)));
+      }
       const videoUp = PUBLISH.some(([key]) => row[key + 'Status'] === '업로드완료');
       if (igType(row) === '캐러셀' && videoUp && (row.carouselStatus || '미업로드') === '미업로드') add(`${no} 인스타 캐러셀 올리기`, button('기록', () => openDetail(row, 'carousel')));
       // v3.5.0: these stay until ticked in the ✎ window. The Inpock link has to be in before the post goes out.
@@ -958,7 +966,7 @@
       if ($('detailDialog').open) { current = rows.find(row => row.id === current.id) || current; renderSide(); }
       const name = key => PUBLISH.find(([place]) => place === key)[1];
       const ok = platforms.filter(key => result.results[key]?.ok).map(name); const failed = platforms.filter(key => !result.results[key]?.ok);
-      const text = [ok.length ? `${ok.join('·')} 예약했어요 (${$('publishDate').value} ${$('publishTime').value}).${result.results.threads?.ok ? ' 스레드는 그 시각부터 10분 안에 올라가요.' : ''}` : '', ...failed.map(key => `${name(key)}: ${result.results[key]?.error || '예약하지 못했어요.'}`)].filter(Boolean).join('\n');
+      const text = [ok.length ? `${ok.join('·')} 예약했어요 (${$('publishDate').value} ${$('publishTime').value}).${result.results.threads?.ok ? ' 스레드는 그 시각부터 10분 안에 올라가요.' : ''}` : '', ...platforms.filter(key => result.results[key]?.note).map(key => `${name(key)}: ${result.results[key].note}`), ...failed.map(key => `${name(key)}: ${result.results[key]?.error || '예약하지 못했어요.'}`)].filter(Boolean).join('\n');
       if ($('detailDialog').open) alert(text); else notice(text, failed.length > 0);
     }).then(() => { // task() re-enables every control; places already up or scheduled stay locked
       if (!$('publishDialog').open) return;

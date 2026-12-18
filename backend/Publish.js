@@ -251,6 +251,33 @@ function createBufferPost_(entry, platform, channelId, dueAt) {
   return result.post.id;
 }
 
+// v2.30.0: Buffer's free plan takes one YouTube Short a channel per 24 hours. 289 (12-16) and 291 (12-18) failed with 「The daily
+// posting limit for this channel has been reached!」 a day after a 07:55 post — Buffer posts a little after the time asked. So the
+// YouTube place goes at least YOUTUBE_GAP_MS after the Buffer YouTube post before it; pushed more than YOUTUBE_SHIFT_MAX_MS, or
+// too close to a later YouTube post (scheduled out of order), it is not sent to Buffer and the owner posts it by hand that day —
+// a hand upload does not count, so the next day is back at the chosen time. The web's 「할 일」 reads HAND_YOUTUBE at the start.
+var YOUTUBE_GAP_MS = (24 * 60 + 2) * 60e3, YOUTUBE_SHIFT_MAX_MS = 30 * 60e3, HAND_YOUTUBE = '직접 올려 주세요';
+// Times (ms) of the YouTube posts Buffer holds or made: 예약됨 · 업로드완료 with a Buffer id and a time. Left out as hand uploads:
+// a date without a time, and a row whose 「YouTube: 」 error line is still there — a failed Buffer post the owner then recorded by
+// hand (a Buffer post that goes out clears the line, applyPost_).
+function bufferYoutubeTimes_(entries) {
+  return entries.filter(function(entry) {
+    return entry && ['예약됨', '업로드완료'].indexOf(entry.youtubeStatus) >= 0 && entry.youtubePostId && / \d{2}:\d{2}$/.test(entry.youtubeDate || '')
+      && !String(entry.publishError || '').split('\n').some(function(line) { return line.indexOf(PUBLISH_LABELS.youtube + ': ') === 0; });
+  }).map(function(entry) { return kstTime_(entry.youtubeDate); });
+}
+// → { at: ms } (the chosen time or a little later) or { hand: why } when the owner posts it by hand.
+function youtubeSlot_(times, chosen) {
+  var before = times.filter(function(t) { return t <= chosen; });
+  var last = before.length ? Math.max.apply(null, before) : null;
+  var at = last !== null && chosen - last < YOUTUBE_GAP_MS ? last + YOUTUBE_GAP_MS : chosen;
+  var when = function(t) { return kst_(new Date(t)).slice(5); };
+  if (at - chosen > YOUTUBE_SHIFT_MAX_MS) return { hand: HAND_YOUTUBE + ' — Buffer는 유튜브를 24시간에 하나만 받아서 앞 유튜브(' + when(last) + ') 뒤로 미루면 ' + when(at).slice(6) + '이라 30분 넘게 늦어요. 이날 직접 올리면 다음 날은 다시 고른 시각에 걸려요.' };
+  var near = times.filter(function(t) { return t !== last && Math.abs(t - at) < YOUTUBE_GAP_MS; });
+  if (near.length) return { hand: HAND_YOUTUBE + ' — Buffer는 유튜브를 24시간에 하나만 받는데 다른 유튜브 예약(' + when(near[0]) + ')과 24시간이 안 돼요. Buffer로 보내려면 그 예약을 Buffer에서 지우고 날짜 순서대로 다시 「게시」해 주세요.' };
+  return { at: at };
+}
+
 function publish_(input) {
   checkPublishCode_(input.code);
   var platforms = Array.isArray(input.platforms) ? input.platforms : [];
@@ -277,6 +304,7 @@ function publish_(input) {
     if (buffered.length && !videoPublicId_(entry.videoUrl)) throw userError_('게시할 영상이 없어요. 루미에게 「No.' + (entry.inpockNo || '○○○') + ' 영상 올려줘」라고 해 주세요.');
     platforms.forEach(function(p) { if (['업로드완료', '예약됨'].indexOf(entry[p + 'Status']) >= 0) throw userError_(PUBLISH_LABELS[p] + '은(는) 이미 ' + entry[p + 'Status'] + '이에요.'); });
     var channels = buffered.length ? bufferChannels_() : {}; var results = {};
+    var others = rows.map(function(row, i) { return i !== index && row[0] ? rowEntry_(row) : null; });
     // Each place on its own: a failure is recorded as 「오류」 and the others still go ahead.
     platforms.forEach(function(p) {
       if (p === 'threads') { // v2.29.0: checked and recorded now, posted by syncThreads_ once the time has passed (the API cannot schedule)
@@ -289,9 +317,15 @@ function publish_(input) {
         // The record says not posted, but Buffer may still hold an earlier post (record cleared by hand): never post twice.
         var earlier = entry[p + 'PostId'] ? bufferPost_(entry[p + 'PostId']) : null;
         if (earlier && earlier.status !== 'error') { applyPost_(entry, p, earlier); results[p] = { ok: false, error: '이미 Buffer에 ' + (earlier.status === 'sent' ? '게시돼' : '예약돼') + ' 있어서 다시 걸지 않았어요.' }; return; }
-        entry[p + 'PostId'] = createBufferPost_(entry, p, channels[p], due.toISOString());
-        entry[p + 'Status'] = '예약됨'; entry[p + 'Date'] = kst_(due); entry[p + 'Link'] = '';
-        setPublishError_(entry, p, ''); results[p] = { ok: true };
+        var at = due; // v2.30.0: YouTube waits for Buffer's 24-hour limit, or is left for a hand upload
+        if (p === 'youtube') {
+          var slot = youtubeSlot_(bufferYoutubeTimes_(others), due.getTime());
+          if (slot.hand) { entry.youtubeStatus = '오류'; entry.youtubeDate = kst_(due); entry.youtubeLink = ''; setPublishError_(entry, p, slot.hand); results[p] = { ok: false, error: slot.hand }; return; }
+          at = new Date(slot.at);
+        }
+        entry[p + 'PostId'] = createBufferPost_(entry, p, channels[p], at.toISOString());
+        entry[p + 'Status'] = '예약됨'; entry[p + 'Date'] = kst_(at); entry[p + 'Link'] = '';
+        setPublishError_(entry, p, ''); results[p] = at.getTime() === due.getTime() ? { ok: true } : { ok: true, note: 'Buffer 하루 한도(24시간에 하나) 때문에 ' + kst_(at).slice(11) + '로 미뤘어요.' };
       } catch (error) {
         var message = error && error.userSafe ? error.message : 'Buffer 예약 중 오류가 났어요.';
         entry[p + 'Status'] = '오류'; setPublishError_(entry, p, message); results[p] = { ok: false, error: message };

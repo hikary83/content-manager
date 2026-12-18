@@ -41,7 +41,8 @@ rows.unshift(
   batch(288, 'a_vflip/', all3('예약됨', rel(7, '07:55'))), batch(287, 'e_grayscale/', { planDate: rel(10) }),
   batch(286, 'a_hflip/'), batch(285, 'e_sepia/', { planDate: rel(5), videoUrl: '', videoDate: '' }), batch(284, 'e_grayscale/', { planDate: rel(2) }), batch(283, '', { planDate: rel(2) }),
   batch(282, 'a_vflip/', { planDate: rel(1) }), batch(281, 'e_sepia/', { planDate: rel(-1) }),
-  batch(280, '', all3('예약됨', rel(0, '07:55'))), batch(279, 'e_grayscale/', all3('업로드완료', rel(-2, '07:55'))), batch(278, 'a_hflip/', all3('업로드완료', rel(-3, '07:55'))));
+  // v3.17.3 mock: 280's YouTube was left for a hand upload today (server 2.30.0, Buffer's one-YouTube-a-day limit) — 할 일 says so
+  batch(280, '', { ...all3('예약됨', rel(0, '07:55')), youtubeStatus: '오류', publishError: 'YouTube: 직접 올려 주세요 — Buffer는 유튜브를 24시간에 하나만 받아서 앞 유튜브(' + rel(-1, '08:25').slice(5) + ') 뒤로 미루면 08:27이라 30분 넘게 늦어요. 이날 직접 올리면 다음 날은 다시 고른 시각에 걸려요.' }), batch(279, 'e_grayscale/', all3('업로드완료', rel(-2, '07:55'))), batch(278, 'a_hflip/', all3('업로드완료', rel(-3, '07:55'))));
 // Fake product finder: same rolling 20-calls-an-hour budget and 6-hour reuse as backend/Coupang.js, no real Coupang call.
 const CATEGORIES = [[1025, '국내여행'], [1026, '해외여행'], [1012, '식품'], [1014, '생활용품'], [1016, '가전디지털']];
 const calls = []; const saved = new Map();
