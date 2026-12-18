@@ -5,7 +5,9 @@
  * overview (250 posts · 1,000 replies a day; a carousel is one post), troubleshooting (container status), long-lived-tokens, insights.
  * Script properties: THREADS_TOKEN — the owner put the 60-day token in; the server refreshes it every THREADS_REFRESH_DAYS and writes
  * it back. The server's own: THREADS_TOKEN_AT · THREADS_TOKEN_EXPIRES (KST) · THREADS_TOKEN_ERROR · THREADS_TOKEN_TRY (day) · THREADS_ME.
- * The token is never logged, returned or put in an error message. */
+ * The token is never logged, returned or put in an error message.
+ * v2.30.1 (2026-12-18): the carousel is made only after every photo container is FINISHED (else 예약됨, again in 10 minutes), and
+ * Meta's "children … invalid, nonexistent, or expired" is tried again too — 291 stopped as 오류 on it. */
 // The docs' examples moved to graph.threads.com; graph.threads.net is the older name. `status` reads /me on both and the first that
 // answers is used (THREADS_ME.host).
 var THREADS_HOSTS = ['https://graph.threads.net', 'https://graph.threads.com'];
@@ -117,16 +119,19 @@ function threadsProblem_(entry) {
   return '';
 }
 
-// A container is ready to publish when FINISHED. The docs: wait about 30 seconds, then ask. Asked twice here; not ready → false
-// (the trigger tries again in 10 minutes with new containers; the old ones expire in 24 hours).
-function threadsReady_(id, firstWait) {
-  for (var round = 0; round < 2; round++) {
+// A container (or every one of a list) is ready when FINISHED. The docs: wait about 30 seconds, then ask. Asked twice here; not
+// ready → false (the trigger tries again in 10 minutes with new containers; the old ones expire in 24 hours).
+function threadsReady_(ids, firstWait) {
+  ids = [].concat(ids);
+  for (var round = 0; round < 2 && ids.length; round++) {
     Utilities.sleep(round ? 30000 : firstWait);
-    var box = threads_('get', 'v1.0/' + id, { fields: 'status,error_message' });
-    if (box.status === 'FINISHED') return true;
-    if (box.status === 'ERROR' || box.status === 'EXPIRED') throw userError_('스레드가 받지 않았어요 (' + box.status + (box.error_message ? ' · ' + String(box.error_message).slice(0, 100) : '') + ').');
+    ids = ids.filter(function(id) {
+      var box = threads_('get', 'v1.0/' + id, { fields: 'status,error_message' });
+      if (box.status === 'ERROR' || box.status === 'EXPIRED') throw userError_('스레드가 받지 않았어요 (' + box.status + (box.error_message ? ' · ' + String(box.error_message).slice(0, 100) : '') + ').');
+      return box.status !== 'FINISHED';
+    });
   }
-  return false;
+  return !ids.length;
 }
 
 // Time trigger part (Publish.js syncPublishing): the token's refresh, then one due post — or, with none due, one missing first reply.
@@ -164,8 +169,9 @@ function postThreads_(sheet, rowNumber, entry) {
     if (!main) {
       var problem = threadsProblem_(entry); if (problem) throw userError_(problem);
       var children = threadsImages_(entry).map(function(url) { return threads_('post', 'v1.0/' + user + '/threads', { media_type: 'IMAGE', image_url: url, is_carousel_item: 'true' }).id; });
-      var box = threads_('post', 'v1.0/' + user + '/threads', { media_type: 'CAROUSEL', children: children.join(','), text: entry.threads.trim() }).id;
-      if (!threadsReady_(box, 30000)) {
+      // v2.30.1: the photos must be FINISHED before the carousel names them — 291 was bundled while one was still processing.
+      var box = threadsReady_(children, 30000) && threads_('post', 'v1.0/' + user + '/threads', { media_type: 'CAROUSEL', children: children.join(','), text: entry.threads.trim() }).id;
+      if (!box || !threadsReady_(box, 30000)) {
         setPublishError_(entry, 'threads', '스레드가 사진을 아직 처리하는 중이에요 — 10분 뒤에 다시 올려요.');
         writeEntry_(sheet, rowNumber, entry); return;
       }
@@ -187,7 +193,8 @@ function postThreads_(sheet, rowNumber, entry) {
   } catch (error) {
     var message = error && error.userSafe ? error.message : '스레드에 올리는 중 오류가 났어요.';
     if (main) setPublishError_(entry, 'threads', '첫 답글(링크)을 못 달았어요 — 올라간 뒤 ' + THREADS_REPLY_HOURS + '시간까지 10분마다 다시 달아요: ' + message);
-    else if (error && error.transient) setPublishError_(entry, 'threads', message + ' — 10분 뒤에 다시 올려요.');
+    // v2.30.1: Meta's "The children with IDs … are invalid, nonexistent, or expired" (291) is a photo not ready yet — try again too.
+    else if (error && (error.transient || /children .*(invalid|nonexistent|expired)/i.test(error.message))) setPublishError_(entry, 'threads', message + ' — 10분 뒤에 다시 올려요.');
     else { entry.threadsStatus = '오류'; setPublishError_(entry, 'threads', message); }
   }
   writeEntry_(sheet, rowNumber, entry);

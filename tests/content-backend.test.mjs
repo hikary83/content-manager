@@ -1259,7 +1259,7 @@ function threadsEnv() {
   for (const [key, value] of Object.entries({ CLOUDINARY_CLOUD_NAME: 'mycloud', CLOUDINARY_API_KEY: '123', CLOUDINARY_API_SECRET: 'cloud-secret', PUBLISH_CODE: CODE, THREADS_TOKEN: TH_TOKEN })) env.props.set(key, value);
   env.props.set('CLOUDINARY_USAGE', JSON.stringify({ fetchedAt: Date.now(), credits: { used: 1, limit: 25, percent: 4 } }));
   env.context.METRICS_HOUR = 24;
-  const sent = []; const state = { status: 'FINISHED', failReply: false, refresh: true, refreshMessage: 'Session has expired', next: 0, containers: {}, posted: [] };
+  const sent = []; const state = { status: 'FINISHED', failReply: false, refresh: true, refreshMessage: 'Session has expired', next: 0, containers: {}, posted: [], pending: new Set(), failCarousel: false };
   const postedAt = Date.now() - 60e3; // Threads' post time; a fixed day went past the 24-hour reply window (red from 2026-12-16)
   const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
   env.context.UrlFetchApp.fetch = (url, options) => {
@@ -1271,10 +1271,11 @@ function threadsEnv() {
     if (path === 'refresh_access_token') return state.refresh ? reply(200, { access_token: 'th-token-new', token_type: 'bearer', expires_in: 5183944 }) : reply(400, { error: { message: state.refreshMessage, code: 190 } });
     if (path === 'v1.0/777/threads') {
       if (params.reply_to_id && state.failReply) return reply(400, { error: { message: 'Reply failed', code: 1 } });
+      if (params.media_type === 'CAROUSEL' && state.failCarousel) return reply(400, { error: { message: `The children with IDs ${params.children} are invalid, nonexistent, or expired.`, code: 100 } });
       const id = 'c' + (++state.next); state.containers[id] = params; return reply(200, { id });
     }
     if (path === 'v1.0/777/threads_publish') { const id = String(9000 + state.posted.length); state.posted.push(state.containers[params.creation_id]); return reply(200, { id }); }
-    if (/^v1\.0\/c\d+$/.test(path)) return reply(200, { status: state.status, error_message: state.status === 'ERROR' ? 'INVALID_ASPEC_RATIO' : undefined });
+    if (/^v1\.0\/c\d+$/.test(path)) return reply(200, { status: state.pending.has(path.slice(5)) ? 'IN_PROGRESS' : state.status, error_message: state.status === 'ERROR' ? 'INVALID_ASPEC_RATIO' : undefined });
     if (/^v1\.0\/9\d+$/.test(path)) return reply(200, { permalink: 'https://www.threads.com/@hikary.vibe/post/ABC', timestamp: new Date(postedAt).toISOString().slice(0, 19) + '+0000' });
     throw new Error('unexpected ' + path);
   };
@@ -1339,6 +1340,19 @@ test('v2.29.0 사진 처리가 덜 됐으면 예약됨으로 두고 다시 하�
   assert.equal(entry().threadsStatus, '오류'); assert.match(entry().publishError, /^스레드: 스레드가 받지 않았어요 \(ERROR · INVALID_ASPEC_RATIO\)/m); assert.equal(published(), 0);
   state.status = 'FINISHED'; call({}); due(7 * 60); const before = sent.length; env.context.syncThreads_();
   assert.equal(entry().threadsStatus, '오류'); assert.match(entry().publishError, /6시간 넘게 지나/); assert.equal(sent.length, before, '늦은 예약은 아무도 부르지 않는다');
+});
+// v2.30.1: 291 stopped as 오류 on "children … invalid" — the carousel was made while a photo was still processing.
+test('v2.30.1 사진 하나라도 덜 끝났으면 캐러셀을 만들지 않고 예약됨으로 두며, 「children … invalid」도 10분 뒤에 다시 한다', () => {
+  const { env, state, call, entry, due, published } = threadsEnv();
+  const carousels = () => Object.values(state.containers).filter(item => item.media_type === 'CAROUSEL').length;
+  state.pending.add('c3'); call({}); due(); env.context.syncThreads_(); // c1 · c2 FINISHED, c3 still IN_PROGRESS
+  assert.deepEqual([entry().threadsStatus, entry().threadsPostId, carousels(), published()], ['예약됨', '', 0, 0]);
+  assert.match(entry().publishError, /^스레드: 스레드가 사진을 아직 처리하는 중이에요 — 10분 뒤에 다시 올려요\.$/m);
+  state.failCarousel = true; env.context.syncThreads_(); // new photo containers c4–c6 are ready, Meta still refuses the carousel
+  assert.deepEqual([entry().threadsStatus, entry().threadsPostId, published()], ['예약됨', '', 0]);
+  assert.match(entry().publishError, /^스레드: Threads 오류: The children with IDs c4,c5,c6 are invalid, nonexistent, or expired\. — 10분 뒤에 다시 올려요\.$/m);
+  state.failCarousel = false; env.context.syncThreads_();
+  assert.deepEqual([entry().threadsStatus, entry().threadsPostId, entry().publishError, carousels()], ['업로드완료', '9000/9001', '', 1], '거절된 캐러셀은 컨테이너가 남지 않는다');
 });
 test('v2.29.0 열쇠는 첫날 날짜만 적고 7일 뒤 하루 한 번 새로 고치며, 실패는 토큰 없이 남기고 status에 계정·주소를 싣는다', () => {
   const { env, sent, state } = threadsEnv(); const props = env.props;
