@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
-import {save,draft,shrinkVideo,defaults,requestAdd,template,request,threadsText,threadsFiles,threadsCheck,threadsUpload} from '../tools/register.mjs';
+import {save,video,draft,shrinkVideo,defaults,requestAdd,template,request,threadsText,threadsFiles,threadsCheck,threadsUpload} from '../tools/register.mjs';
 // Point the default endpoint at a test address so no test can reach the real server.
 const code = fs.readFileSync(new URL('../docs/js/config.js',import.meta.url),'utf8').replace(/apiUrl: '[^']*'/,"apiUrl: 'https://script.google.com/macros/s/test-default/exec'");
 function client(fetch,signal=AbortSignal) { const logs=[]; const window={}; const context=vm.createContext({window,fetch,crypto:{randomUUID},performance,AbortSignal:signal,setTimeout,console:{info:(...values)=>logs.push(values)}});vm.runInContext(code,context);return {api:window.HikaryApi,logs}; }
@@ -153,6 +153,36 @@ test('v3.9.0 초안 영상은 가로 540으로 줄이고 소리를 남긴다',()
   fs.rmSync(dir,{recursive:true,force:true});
 });
 
+test('v3.17.4 video는 cover.png를 맨 앞 0.3초에 붙인 motion-cover.mp4를 올린다 — 원래 화면은 그대로, 두 번 돌려도 한 번만, 커버가 없으면 멈춘다',{skip:!ffmpeg&&'ffmpeg가 필요해요'},async()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hikary-video-test-'));const at=name=>path.join(dir,name),entry=at('entry.json');
+  const run=(tool,...args)=>execFileSync(tool,['-v','error',...args],{encoding:'utf8'});
+  // As record.mjs makes it: JPEG frames → libx264 crf 18, sound aac.
+  run('ffmpeg','-f','lavfi','-i','testsrc=size=1080x1920:rate=30:duration=1','-f','lavfi','-i','sine=frequency=440:duration=1','-pix_fmt','yuvj420p','-c:v','libx264','-preset','medium','-crf','18','-c:a','aac',at('motion-bgm.mp4'));
+  run('ffmpeg','-f','lavfi','-i','color=red:size=1080x1920','-frames:v','1',at('cover.png'));
+  fs.writeFileSync(entry,JSON.stringify({id:'row-1'}));
+  const puts=[],saved=[];
+  const send=async(action,payload)=>{if(action==='list')return {entries:[{id:'row-1',productName:'상품'}]};saved.push([action,payload]);return {revision:'r'+saved.length};};
+  const put=async(file,kind,publicId)=>{puts.push([path.basename(file),kind,publicId]);return {secure_url:'https://res.cloudinary.com/c/video/upload/v1/hikary/row-1.mp4',bytes:1,duration:1.3,width:1080,height:1920};};
+  const original=fs.readFileSync(at('motion-bgm.mp4'));
+  const frames=name=>run('ffmpeg','-i',at(name),'-map','0:v','-f','framemd5','-').split('\n').filter(line=>/^0,/.test(line)).map(line=>line.split(',').at(-1).trim());
+  const length=name=>Number(run('ffprobe','-show_entries','format=duration','-of','csv=p=0',at(name)));
+  for(let time=1;time<=2;time++){
+    const up=await video(entry,undefined,{send,put});
+    assert.equal(up.name,'motion-cover.mp4');assert.deepEqual(puts.at(-1),['motion-cover.mp4','video','hikary/row-1']);
+    assert.ok(Math.abs(length('motion-cover.mp4')-length('motion-bgm.mp4')-0.3)<0.05,'길이는 원본 + 0.3초');
+    const before=frames('motion-bgm.mp4'),after=frames('motion-cover.mp4');
+    assert.equal(after.length,before.length+9);assert.deepEqual(after.slice(9),before,'10번째 장면부터는 원본 그대로');
+  }
+  const [r,g,b]=execFileSync('ffmpeg',['-v','error','-i',at('motion-cover.mp4'),'-vf','scale=1:1','-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-']);
+  assert.ok(r>220&&g<30&&b<30,`첫 장면은 커버 (${r},${g},${b})`);
+  assert.ok(original.equals(fs.readFileSync(at('motion-bgm.mp4'))),'motion-bgm.mp4는 고치지 않는다');
+  assert.equal(saved.at(-1)[1].videoUrl,'https://res.cloudinary.com/c/video/upload/v1/hikary/row-1.mp4');assert.equal(JSON.parse(fs.readFileSync(entry,'utf8')).revision,'r2');
+  await video(entry,'motion-bgm.mp4',{send,put});assert.equal(puts.at(-1)[0],'motion-bgm.mp4','이름을 적으면 그 파일 그대로');
+  fs.rmSync(at('cover.png'));await assert.rejects(()=>video(entry,undefined,{send,put}),/cover\.png가 없어 영상을 올리지 않았어요/);
+  assert.equal(puts.length,3,'커버가 없으면 올리지 않는다');assert.equal(saved.length,3);
+  fs.rmSync(dir,{recursive:true,force:true});
+});
+
 test('v3.10.0 템플릿 순서는 설정을 templates.js 위에 덮는다 — 번호는 줄 그대로, 새 템플릿은 맨 끝에 보이기, 숨긴 건 기본값이 못 된다',()=>{
   const context={window:{}};vm.runInNewContext(fs.readFileSync(new URL('../docs/js/templates.js',import.meta.url),'utf8'),context);
   const order=context.window.HIKARY_TEMPLATE_ORDER;const ids=list=>list.map(t=>`${t.no}${t.id}${t.shown?'':'(숨김)'}${t.isDefault?'*':''}`).join(' ');
@@ -191,7 +221,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.17\.3"><\/script><script src="js\/app\.js\?v=3\.17\.3">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.17\.4"><\/script><script src="js\/app\.js\?v=3\.17\.4">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.

@@ -891,7 +891,7 @@
   };
 
   // ── v2.8.0 「게시」: pick a time and the places, type the publish code (never kept), and the server schedules each place in Buffer.
-  const PLACE_NOTES = { youtube: '제목·설명은 운영대장 글 그대로', instagram: '피드에도 공유 · 커버는 3초 장면', tiktok: '커버는 3초 장면', threads: '카드뉴스 + 첫 답글(링크) · 고른 시각부터 10분 안에 올라가요' };
+  const PLACE_NOTES = { youtube: '제목·설명은 운영대장 글 그대로', instagram: '피드에도 공유 · 커버는 맨 앞 썸네일', tiktok: '커버는 맨 앞 썸네일', threads: '카드뉴스 + 첫 답글(링크) · 고른 시각부터 10분 안에 올라가요' };
   const monthDay = date => `${date.getMonth() + 1}월 ${date.getDate()}일`;
   function countPlaces() {
     const count = $('publishPlaces').querySelectorAll('input:checked').length;

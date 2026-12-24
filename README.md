@@ -1,6 +1,6 @@
 # HIKARY 콘텐츠 기록
 
-서비스 버전 **v3.17.3** · 2026-12-18 (서버 2.30.1) — 로그인이 필요합니다 · 어두운 화면(대시보드 · 콘텐츠 숏폼/롱폼 · 소재 찾기 · 스터디)
+서비스 버전 **v3.17.4** · 2026-12-24 (서버 2.30.2) — 로그인이 필요합니다 · 어두운 화면(대시보드 · 콘텐츠 숏폼/롱폼 · 소재 찾기 · 스터디)
 
 쿠팡 상품으로 쇼츠·캐러셀을 **Claude에서 직접 만들고**, 이 웹에는 등록 이력과 플랫폼별 업로드 기록만 남깁니다.
 작업 기준은 [CLAUDE.md](CLAUDE.md)(지시서), 설정·배포·변경 이력은 [SETUP.md](SETUP.md)를 참고하세요.
@@ -9,7 +9,7 @@
 node scripts/preview-mock.mjs        # 가짜 데이터로 화면 확인 → http://127.0.0.1:4175/
 node tools/carousel/render.mjs contents/<폴더>/carousel.html   # cover.html·inpock.html도 (한 장, <body data-size>)
 node tools/register.mjs save contents/<폴더>/entry.json   # 「등록해줘」일 때만
-node tools/register.mjs video contents/<폴더>/entry.json  # 「게시」할 영상을 Cloudinary에 (.env 키)
+node tools/register.mjs video contents/<폴더>/entry.json  # 「게시」할 영상을 Cloudinary에 — 맨 앞 0.3초에 cover.png를 붙여서 (.env 키)
 node tools/register.mjs cover contents/<폴더>/entry.json  # 커버 원본을 Cloudinary에 (대시보드 · 「커버 저장」)
 node tools/register.mjs threads contents/<폴더>/entry.json  # 스레드 카드뉴스(slide-NN) · 본글 · 첫 답글(threads.md)을 운영대장에
 node tools/register.mjs template <id> <장면.png>          # 요청 창 템플릿 미리보기 (docs/js/templates.js에 주소 한 줄)

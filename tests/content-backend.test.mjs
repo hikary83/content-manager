@@ -308,8 +308,8 @@ test('v2.6.0 게시는 고른 곳마다 Buffer 예약을 걸고 예약됨·예�
   const [youtube, instagram, tiktok] = mutations(); assert.equal(mutations().length, 3);
   assert.match(youtube, /channelId: "yt1"/); assert.match(youtube, /title: "여기 어디게\? #여행"/); assert.match(youtube, /text: "설명 본문"/);
   assert.match(youtube, /categoryId: "19", privacy: public, madeForKids: false/); assert.doesNotMatch(youtube, /thumbnailOffset/);
-  assert.match(instagram, /channelId: "ig1"/); assert.match(instagram, /text: "인스타 글"/); assert.match(instagram, /instagram: \{ type: reel, shouldShareToFeed: true \}/); assert.match(instagram, /thumbnailOffset: 3000/);
-  assert.match(tiktok, /channelId: "tt1"/); assert.match(tiktok, /text: "틱톡 글"/);
+  assert.match(instagram, /channelId: "ig1"/); assert.match(instagram, /text: "인스타 글"/); assert.match(instagram, /instagram: \{ type: reel, shouldShareToFeed: true \}/); assert.match(instagram, /thumbnailOffset: 100 /);
+  assert.match(tiktok, /channelId: "tt1"/); assert.match(tiktok, /text: "틱톡 글"/); assert.match(tiktok, /thumbnailOffset: 100 /);
   for (const query of mutations()) { assert.match(query, /schedulingType: automatic, mode: customScheduled/); assert.ok(query.includes(`dueAt: "${dueAt}"`)); assert.ok(query.includes(`url: "${VIDEO}"`)); }
   assert.equal(sent[0].options.headers.Authorization, 'Bearer buffer-example');
   const saved = entry();

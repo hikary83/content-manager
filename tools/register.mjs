@@ -7,8 +7,10 @@
 //   node tools/register.mjs request-add <coupang url> [상품명]   v3.9.0: a request row for a product given in the chat, so every job starts there
 //   node tools/register.mjs draft <요청 id> <contents/폴더>   v3.9.0 (server 2.21.0): the draft for the owner to watch in the web before 「컨펌」 —
 //                                                      motion-bgm.mp4 made phone-size + cover.png at hikary/drafts/<요청 id>. Again = replace.
-//   node tools/register.mjs video <entry.json> [mp4]   v2.6.0: put the video for 「게시」 on Cloudinary (default motion-bgm.mp4 beside entry.json)
-//                                                      and write its address to the row. Again later = replace it (「영상 다시 올려줘」).
+//   node tools/register.mjs video <entry.json> [mp4]   v2.6.0: put the video for 「게시」 on Cloudinary and write its address to the row. Again
+//                                                      later = replace it (「영상 다시 올려줘」). v3.17.4: with no file name it makes
+//                                                      motion-cover.mp4 = cover.png for the first 0.3 s + motion-bgm.mp4 (both beside entry.json)
+//                                                      and sends that; no cover.png = it stops. A file name sends that file as it is.
 //   node tools/register.mjs cover <entry.json> [png]   v2.9.0 (server): put the full-size cover (default cover.png) on Cloudinary for the
 //                                                      dashboard and 「커버 저장」. Kept for good; again later = replace it.
 //   node tools/register.mjs threads <entry.json> [폴더]  v3.17.0 (server 2.29.0) 스레드: the card news (slide-NN.png — or every PNG/JPG — of the
@@ -118,12 +120,12 @@ async function cloudinary(source, kind, publicId) {
   return uploaded;
 }
 // One file per product (the row id). Returns the upload answer and the row to save onto.
-async function upload(file, name, kind, folder, send) {
+async function upload(file, name, kind, folder, send, put = cloudinary) {
   const entry = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!entry.id) throw new Error('먼저 save로 등록해주세요.');
   const row = (await send('list')).entries.find(item => item.id === entry.id);
   if (!row) throw new Error('운영대장에서 이 상품을 찾지 못했어요.');
-  return { entry, row, uploaded: await cloudinary(path.resolve(path.dirname(file), name), kind, folder + entry.id) };
+  return { entry, row, uploaded: await put(path.resolve(path.dirname(file), name), kind, folder + entry.id) };
 }
 // v3.4.0: the request window shows a frame of each template's first video (docs/js/templates.js).
 // v3.10.0: an mp4 is the template's short example for 「설정 → 템플릿」, kept beside the frame as <id>-example.
@@ -146,12 +148,36 @@ export async function defaults(send = request) {
   return { template: pick?.id || '', templateName: pick ? `템플릿 ${pick.no} ${pick.name}` : '', instagramType: values.instagramType || '릴스', publishTime: values.publishTime || '07:55' };
 }
 
-export async function video(file, mp4 = 'motion-bgm.mp4', send = request) {
-  const { entry, row, uploaded } = await upload(file, mp4, 'video', 'hikary/', send);
+// v3.17.4: the cover stands in front of the video for 0.3 s, so the apps' cover picker finds it at the very start and Buffer's frame
+// (COVER_OFFSET_MS in backend/Publish.js) is the cover — HIKARY님: "썸네일을 영상 젤 앞에 넣자" (2026-12-24). Always made anew from
+// motion-bgm.mp4, which stays as it is. The picture is copied, not compressed again: the 9 cover frames use record.mjs's settings,
+// and going through a JPEG gives them the same full-range colour as its frames.
+const COVER_FRAMES = 9, COVER_MS = 300; // 30 frames a second, like record.mjs
+export function coverFirst(folder) {
+  const [source, cover, target] = ['motion-bgm.mp4', 'cover.png', 'motion-cover.mp4'].map(name => path.resolve(folder, name));
+  for (const file of [source, cover]) if (!fs.existsSync(file)) throw new Error(`${folder}에 ${path.basename(file)}가 없어 영상을 올리지 않았어요. 맨 앞에 썸네일을 붙이려면 motion-bgm.mp4와 cover.png가 다 있어야 해요 (썸네일 없이 올리려면 파일 이름을 뒤에 적어요).`);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hikary-cover-')), at = name => path.join(temp, name);
+  const ffmpeg = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args]);
+  const seconds = file => Object.fromEntries(JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,duration', '-of', 'json', file], { encoding: 'utf8' })).streams.map(s => [s.codec_type, Number(s.duration)]));
+  try {
+    ffmpeg('-i', cover, '-vf', 'scale=1080:1920', '-c:v', 'mjpeg', '-q:v', '2', '-frames:v', '1', at('cover.jpg'));
+    ffmpeg('-loop', '1', '-framerate', '30', '-i', at('cover.jpg'), '-frames:v', String(COVER_FRAMES), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', at('cover.mp4'));
+    ffmpeg('-i', source, '-map', '0:v', '-c', 'copy', at('video.mp4'));
+    fs.writeFileSync(at('list.txt'), "file 'cover.mp4'\nfile 'video.mp4'\n");
+    ffmpeg('-f', 'concat', '-i', at('list.txt'), '-i', source, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-af', `adelay=${COVER_MS}:all=1`, '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', at('out.mp4'));
+    const before = seconds(source), after = seconds(at('out.mp4'));
+    for (const kind of ['video', 'audio']) if (!(Math.abs(after[kind] - before[kind] - COVER_MS / 1000) < 0.05)) throw new Error(`썸네일을 붙인 영상 길이가 맞지 않아 올리지 않았어요 (${kind === 'video' ? '화면' : '소리'} ${before[kind]}초 → ${after[kind]}초, 0.3초 늘어야 해요).`);
+    fs.copyFileSync(at('out.mp4'), target); // only a checked file gets the name
+    return target;
+  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+}
+export async function video(file, mp4, { send = request, put = cloudinary } = {}) {
+  const name = mp4 || path.basename(coverFirst(path.dirname(file)));
+  const { entry, row, uploaded } = await upload(file, name, 'video', 'hikary/', send, put);
   const videoDate = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
   const saved = await send('save', { ...row, videoUrl: uploaded.secure_url, videoDate });
   fs.writeFileSync(file, JSON.stringify({ ...entry, revision: saved.revision }, null, 2) + '\n');
-  return { url: uploaded.secure_url, bytes: uploaded.bytes, duration: uploaded.duration, width: uploaded.width, height: uploaded.height, videoDate };
+  return { name, url: uploaded.secure_url, bytes: uploaded.bytes, duration: uploaded.duration, width: uploaded.width, height: uploaded.height, videoDate };
 }
 
 // v2.9.0 (server): the cover is an image under hikary/covers/, which the server's video cleanup never touches.
@@ -411,7 +437,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     } else console.log('보기만 했어요. 맞으면 뒤에 --save를 붙여 다시 돌려요.');
   } else if (command === 'video' && file) {
     const up = await video(file, process.argv[4]);
-    console.log(`video: ${up.url}\n${(up.bytes / 1e6).toFixed(1)}MB · ${up.width}x${up.height} · ${Math.round(up.duration)}s · ${up.videoDate}`);
+    console.log(`video: ${up.url}\n${up.name}${process.argv[4] ? '' : ' (맨 앞 0.3초 썸네일)'} · ${(up.bytes / 1e6).toFixed(1)}MB · ${up.width}x${up.height} · ${Math.round(up.duration)}s · ${up.videoDate}`);
   } else if (command === 'threads' && file) {
     const up = await threadsUpload(file, process.argv[4]);
     console.log(`threads: ${up.urls.length}장 · 본글 ${threadsLength(up.threads)}자 · 답글 ${threadsLength(up.threadsReply)}자 (링크 ${up.links} · 고지 있음)\n${up.files.map((name, i) => `  ${String(i + 1).padStart(2, '0')} ${path.basename(name)}`).join('\n')}\n${up.urls[0]} …`);

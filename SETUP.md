@@ -1,4 +1,4 @@
-# HIKARY 콘텐츠 관리 v3.17.3
+# HIKARY 콘텐츠 관리 v3.17.4
 
 2026-11-06 · GitHub Pages + Google Apps Script + Google Sheets. 콘텐츠는 Claude에서 만든다.
 
@@ -7,13 +7,25 @@
 - 작업 기준은 저장소 맨 위 [CLAUDE.md](CLAUDE.md)(지시서)입니다. 어느 PC에서든 Claude가 이 파일을 먼저 읽습니다.
 - `docs/`: 「기록」(업로드 관리)·「상품 찾기」 두 탭. Pages 설정은 `main` / `/docs`.
 - `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`) · `longforms` · `longform` · `sotong` · `longformDoc` · `longformSave`(v3.12.0, `backend/Longform.js` — 드라이브 읽기 전용, 「롱폼」 탭은 웹 정보 탭 · 등록 도구가 써요), 시간 트리거 `syncPublishing`. Gemini 동작은 되돌리기 대비로 남아 있습니다.
-- `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. 게시 예정일(`plan <No.> <날짜>`)은 v3.14.0. 롱폼 예약 한 줄(`longform-reserve <EP> "날짜 시각"`)은 v3.16.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
+- `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video` — v3.17.4부터 맨 앞 0.3초에 `cover.png`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. 게시 예정일(`plan <No.> <날짜>`)은 v3.14.0. 롱폼 예약 한 줄(`longform-reserve <EP> "날짜 시각"`)은 v3.16.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
 - `scripts/preview-mock.mjs`: 가짜 데이터로 웹 확인 (http://127.0.0.1:4175/). `scripts/preview-content.mjs`: 실제 서버로 웹 확인 (http://127.0.0.1:4173/).
 - `scripts/reel/`: 사진 4장 + `video-job.json` → ffmpeg 무자막 MP4.
 - `contents/`: 만든 파일 보관 폴더. git에서 제외합니다(저장소가 공개).
 - `app/`, `worker/`, `db/` 등은 이전 Sites/React 코드입니다. Pages 배포에는 포함하지 않습니다. 백업 태그: `legacy-chatgpt-sites-2026-08-11`.
 
 ## 최초 연결
+
+### v3.17.4 영상 맨 앞에 썸네일 (2026-12-24, 서버 2.30.2)
+
+- HIKARY님: "썸네일을 영상 젤 앞에 넣자... 사진 다운 받고 바꿀라니깐 귀찮네" · "앞에 썸네일을 넣게 바꾸자.. 대신 말랑이는 기존처럼 하고" (2026-12-24)
+- 등록 도구 `video`: 파일 이름을 안 적으면 `entry.json` 옆의 `cover.png`(0.3초) + `motion-bgm.mp4`로 `motion-cover.mp4`를 만들어 올려요.
+  - 부를 때마다 `motion-bgm.mp4`에서 새로 만들어서 썸네일이 두 번 붙지 않아요. `motion-bgm.mp4`는 그대로 있어요.
+  - 원래 화면은 다시 압축하지 않고 이어 붙여요. 소리는 0.3초 늦춰 다시 담아요(aac 160k).
+  - `cover.png`가 없거나, 붙인 뒤 화면 · 소리 길이가 0.3초 늘지 않았으면 올리지 않고 멈춰요.
+  - 파일 이름을 적으면(`… entry.json motion.mp4`) 그 파일을 그대로 올려요.
+- 서버: 인스타 · 틱톡 커버로 고르는 장면이 3초 → 0.1초예요 (`backend/Publish.js` `COVER_OFFSET_MS` 100). Buffer가 0을 「값 없음」으로 볼지 몰라 0은 쓰지 않아요.
+- 「게시」 창 안내는 「커버는 맨 앞 썸네일」이에요. 유튜브는 Buffer로 커버 장면을 고를 수 없어서 앱에서 커버 막대를 맨 앞으로 끌어요.
+- 말랑이 스토리(롱폼 · 세로 쇼츠)와 초안(`draft`) · `cover` · `threads`는 그대로예요.
 
 ### 서버 2.30.1 스레드 카드뉴스: 사진 처리가 끝난 뒤에 묶기 (2026-12-18, 서버만 — 웹 v3.17.3 그대로)
 
@@ -564,11 +576,11 @@
 ### v2.8.0 게시 — Buffer 예약 (2026-11-10, 서버 2.6.0)
 
 - 「기록」 카드에 **「게시」** 버튼. 누르면 「게시 예약」 창: 영상 준비 상태(올린 날·보관 기한) · 날짜·시간 · 올릴 곳(YouTube 쇼츠·인스타 릴스·TikTok, 인스타 캐러셀은 직접) · 게시 비밀번호. 이미 업로드완료·예약됨인 곳은 고를 수 없고, 오류였던 곳은 다시 고를 수 있습니다. 비밀번호는 기억하지 않습니다.
-- 서버 `publish`(`backend/Publish.js`): 비밀번호 확인(5번 틀리면 1시간 막음) → 운영대장 영상이 우리 Cloudinary의 mp4인지 확인 → 플랫폼마다 Buffer `createPost`(customScheduled). YouTube는 「제목:」 줄을 제목으로, 나머지를 설명으로, 카테고리는 여행·체험이면 19(여행·이벤트), 그 밖은 22, 공개. 인스타는 릴스 + 피드 공유. 인스타·틱톡 커버는 3초 장면. 한 곳이 실패해도 나머지는 예약하고 실패한 곳은 「오류」 + 「게시 오류」 칸에 이유.
+- 서버 `publish`(`backend/Publish.js`): 비밀번호 확인(5번 틀리면 1시간 막음) → 운영대장 영상이 우리 Cloudinary의 mp4인지 확인 → 플랫폼마다 Buffer `createPost`(customScheduled). YouTube는 「제목:」 줄을 제목으로, 나머지를 설명으로, 카테고리는 여행·체험이면 19(여행·이벤트), 그 밖은 22, 공개. 인스타는 릴스 + 피드 공유. 인스타·틱톡 커버는 3초 장면 (v3.17.4부터 맨 앞 썸네일). 한 곳이 실패해도 나머지는 예약하고 실패한 곳은 「오류」 + 「게시 오류」 칸에 이유.
 - 시간 트리거 `syncPublishing`(10분마다): 「예약됨」인 곳만 Buffer에 물어 게시됨 → 업로드완료·시간·게시물 링크, 실패 → 오류. 세 곳이 모두 업로드완료·보류면(또는 올린 지 30일이 지나면) Cloudinary 영상을 지우고 「영상 주소」를 비웁니다.
 - 중복 방지: 업로드완료·예약됨은 다시 걸지 않고, 기록을 손으로 지웠어도 Buffer에 그 예약이 살아 있으면 다시 걸지 않고 기록을 되살립니다.
 - 운영대장 칸 31~36: 영상 주소 · 영상 올린 날 · YouTube/Instagram/TikTok 예약 ID · 게시 오류. 상태에 「예약됨」「오류」 추가. 등록 도구가 이 칸들을 비워 보내도 시트 값을 지킵니다.
-- 등록 도구 `node tools/register.mjs video contents/<폴더>/entry.json [mp4]`: 옆의 `motion-bgm.mp4`를 Cloudinary `hikary/<콘텐츠 ID>`로 올리고(다시 하면 바꿔 넣음) 운영대장에 주소·시간을 씁니다. 키는 `.env`.
+- 등록 도구 `node tools/register.mjs video contents/<폴더>/entry.json [mp4]`: 옆의 `motion-bgm.mp4`(v3.17.4부터 맨 앞에 `cover.png`를 붙인 `motion-cover.mp4`)를 Cloudinary `hikary/<콘텐츠 ID>`로 올리고(다시 하면 바꿔 넣음) 운영대장에 주소·시간을 씁니다. 키는 `.env`.
 - 처음 한 번 할 일 (사람):
   1. 스크립트 속성에 `BUFFER_API_KEY`(Buffer → Settings → API 개인 키), `CLOUDINARY_CLOUD_NAME`·`CLOUDINARY_API_KEY`·`CLOUDINARY_API_SECRET`(Cloudinary 콘솔 → API Keys), `PUBLISH_CODE`(직접 정한 게시 비밀번호).
   2. Apps Script 편집기 → 트리거 → 트리거 추가: 함수 `syncPublishing`, 이벤트 소스 「시간 기반」, 「분 단위 타이머」, 「10분마다」.

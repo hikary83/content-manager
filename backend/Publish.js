@@ -12,7 +12,9 @@ var PUBLISH_PLATFORMS = ['youtube', 'instagram', 'tiktok']; // Buffer channel `s
 // v2.29.0: 스레드 is no Buffer channel — 「게시」 records it and Threads.js posts it; its 「게시 오류」 line starts 「스레드: 」.
 var PUBLISH_LABELS = { youtube: 'YouTube', instagram: '인스타 릴스', tiktok: 'TikTok', threads: '스레드' };
 var VIDEO_KEEP_DAYS = 30;
-var COVER_OFFSET_MS = 3000; // Instagram and TikTok take a frame for the cover; Buffer cannot send cover.png as a video cover
+// Instagram and TikTok take a frame for the cover; Buffer cannot send cover.png as a video cover. v2.30.2: the video starts with
+// 0.3 s of cover.png (tools/register.mjs video), so the frame is that one. 100, not 0 — whether Buffer reads 0 as 「not set」 is unknown.
+var COVER_OFFSET_MS = 100;
 function carouselProduct_(entry) { return entry.instagramType === '캐러셀'; }
 // The places the video still waits for: Instagram only when the product goes there as a reel.
 function videoPlaces_(entry) { return PUBLISH_PLATFORMS.filter(function(p) { return p !== 'instagram' || !carouselProduct_(entry); }); }
