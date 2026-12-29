@@ -1,5 +1,6 @@
 /* HIKARY only. v2.6.0 (2026-11-10) 「게시」:
- * the web's 「게시」 schedules the product video on YouTube Shorts, Instagram Reels and TikTok through the Buffer API,
+ * the web's 「게시」 schedules the product video on Instagram Reels and TikTok through the Buffer API and on YouTube Shorts by our own
+ * upload (Youtube.js, v2.31.0 — until then Buffer too, whose free plan takes one Short a day),
  * syncPublishing (a 10-minute time trigger the owner adds in the Apps Script editor) records the results,
  * and the video on Cloudinary is deleted once every place has posted (or after 30 days). The Instagram carousel stays manual.
  * v2.10.0: a product goes to Instagram as a reel or as a carousel (「인스타 형식」). A carousel product never sends the reel,
@@ -8,7 +9,8 @@
  * Claude puts the video on Cloudinary at registration (tools/register.mjs video); the server only deletes it.
  * v2.15.0: once a day (after METRICS_HOUR) the same trigger reads every posted place's numbers in one call (「지표」), every
  * Buffer answer's RateLimit header is kept for the web (BUFFER_QUOTA), and 「too many」 rests as long as Buffer's Retry-After says. */
-var PUBLISH_PLATFORMS = ['youtube', 'instagram', 'tiktok']; // Buffer channel `service` names are the same words
+var PUBLISH_PLATFORMS = ['youtube', 'instagram', 'tiktok'];
+var BUFFER_PLATFORMS = ['instagram', 'tiktok']; // Buffer channel `service` names are the same words
 // v2.29.0: 스레드 is no Buffer channel — 「게시」 records it and Threads.js posts it; its 「게시 오류」 line starts 「스레드: 」.
 var PUBLISH_LABELS = { youtube: 'YouTube', instagram: '인스타 릴스', tiktok: 'TikTok', threads: '스레드' };
 var VIDEO_KEEP_DAYS = 30;
@@ -96,18 +98,18 @@ function rateLimit_(limit, policy) {
     .map(function(name) { return { name: name, r: left[name].r, q: size[name].q, t: left[name].t || 0 }; });
 }
 
-// The three channels connected in Buffer, looked up by service and kept 6 hours once all three are found.
+// The channels connected in Buffer, looked up by service and kept 6 hours once both are found.
 function bufferChannels_() {
   var cache = CacheService.getScriptCache(); var hit = cache.get('BUFFER_CHANNELS');
   if (hit) return JSON.parse(hit);
   var found = {};
   buffer_('query { account { organizations { id } } }').account.organizations.forEach(function(org) {
     buffer_('query { channels(input: { organizationId: ' + q_(org.id) + ' }) { id service isDisconnected } }').channels.forEach(function(channel) {
-      if (PUBLISH_PLATFORMS.indexOf(channel.service) < 0 || channel.isDisconnected) return;
+      if (BUFFER_PLATFORMS.indexOf(channel.service) < 0 || channel.isDisconnected) return;
       found[channel.service] = found[channel.service] ? 'many' : channel.id;
     });
   });
-  if (PUBLISH_PLATFORMS.every(function(p) { return found[p] && found[p] !== 'many'; })) cache.put('BUFFER_CHANNELS', JSON.stringify(found), 21600);
+  if (BUFFER_PLATFORMS.every(function(p) { return found[p] && found[p] !== 'many'; })) cache.put('BUFFER_CHANNELS', JSON.stringify(found), 21600);
   return found;
 }
 
@@ -233,58 +235,19 @@ function createBufferPost_(entry, platform, channelId, dueAt) {
   var label = PUBLISH_LABELS[platform];
   if (!channelId) throw userError_('Buffer에 연결된 ' + label + ' 채널이 없어요. Buffer에서 채널을 다시 연결해 주세요.');
   if (channelId === 'many') throw userError_('Buffer에 ' + label + ' 채널이 둘 이상이에요. 하나만 남겨 주세요.');
-  var text, metadata = '', cover = ', metadata: { thumbnailOffset: ' + COVER_OFFSET_MS + ' }';
-  if (platform === 'youtube') {
-    // Same split as the web: first line 「제목: …」, a blank line, then the description.
-    var match = /^제목:[ \t]*(.*)(?:\r?\n([\s\S]*))?$/.exec(entry.youtube || '');
-    var title = match ? match[1].trim() : ''; text = match ? String(match[2] || '').trim() : '';
-    if (!title) throw userError_('유튜브 제목이 없어요. 「보기·수정」에서 제목을 넣어주세요.');
-    if (title.length > 100) throw userError_('유튜브 제목이 100자를 넘어요.');
-    text = text || title; cover = '';
-    metadata = ', metadata: { youtube: { title: ' + q_(title) + ', categoryId: ' + q_(/여행|체험/.test(entry.category) ? '19' : '22') + ', privacy: public, madeForKids: false, notifySubscribers: true } }';
-  } else if (platform === 'instagram') {
-    text = entry.instagram.trim();
-    metadata = ', metadata: { instagram: { type: reel, shouldShareToFeed: true } }';
-  } else text = entry.tiktok.trim();
+  var text = entry[platform].trim(), metadata = platform === 'instagram' ? ', metadata: { instagram: { type: reel, shouldShareToFeed: true } }' : '';
   if (!text) throw userError_(label + ' 게시글이 비어 있어요. 「보기·수정」에서 넣어주세요.');
   var result = buffer_('mutation { createPost(input: { text: ' + q_(text) + ', channelId: ' + q_(channelId) + ', schedulingType: automatic, mode: customScheduled, dueAt: ' + q_(dueAt)
-    + ', assets: [{ video: { url: ' + q_(entry.videoUrl) + cover + ' } }]' + metadata + ' }) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }').createPost;
+    + ', assets: [{ video: { url: ' + q_(entry.videoUrl) + ', metadata: { thumbnailOffset: ' + COVER_OFFSET_MS + ' } } }]' + metadata + ' }) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }').createPost;
   if (!result || !result.post || !result.post.id) throw userError_('Buffer가 예약을 받지 않았어요' + (result && result.message ? ': ' + String(result.message).slice(0, 200) : '.'));
   return result.post.id;
-}
-
-// v2.30.0: Buffer's free plan takes one YouTube Short a channel per 24 hours. 289 (12-16) and 291 (12-18) failed with 「The daily
-// posting limit for this channel has been reached!」 a day after a 07:55 post — Buffer posts a little after the time asked. So the
-// YouTube place goes at least YOUTUBE_GAP_MS after the Buffer YouTube post before it; pushed more than YOUTUBE_SHIFT_MAX_MS, or
-// too close to a later YouTube post (scheduled out of order), it is not sent to Buffer and the owner posts it by hand that day —
-// a hand upload does not count, so the next day is back at the chosen time. The web's 「할 일」 reads HAND_YOUTUBE at the start.
-var YOUTUBE_GAP_MS = (24 * 60 + 2) * 60e3, YOUTUBE_SHIFT_MAX_MS = 30 * 60e3, HAND_YOUTUBE = '직접 올려 주세요';
-// Times (ms) of the YouTube posts Buffer holds or made: 예약됨 · 업로드완료 with a Buffer id and a time. Left out as hand uploads:
-// a date without a time, and a row whose 「YouTube: 」 error line is still there — a failed Buffer post the owner then recorded by
-// hand (a Buffer post that goes out clears the line, applyPost_).
-function bufferYoutubeTimes_(entries) {
-  return entries.filter(function(entry) {
-    return entry && ['예약됨', '업로드완료'].indexOf(entry.youtubeStatus) >= 0 && entry.youtubePostId && / \d{2}:\d{2}$/.test(entry.youtubeDate || '')
-      && !String(entry.publishError || '').split('\n').some(function(line) { return line.indexOf(PUBLISH_LABELS.youtube + ': ') === 0; });
-  }).map(function(entry) { return kstTime_(entry.youtubeDate); });
-}
-// → { at: ms } (the chosen time or a little later) or { hand: why } when the owner posts it by hand.
-function youtubeSlot_(times, chosen) {
-  var before = times.filter(function(t) { return t <= chosen; });
-  var last = before.length ? Math.max.apply(null, before) : null;
-  var at = last !== null && chosen - last < YOUTUBE_GAP_MS ? last + YOUTUBE_GAP_MS : chosen;
-  var when = function(t) { return kst_(new Date(t)).slice(5); };
-  if (at - chosen > YOUTUBE_SHIFT_MAX_MS) return { hand: HAND_YOUTUBE + ' — Buffer는 유튜브를 24시간에 하나만 받아서 앞 유튜브(' + when(last) + ') 뒤로 미루면 ' + when(at).slice(6) + '이라 30분 넘게 늦어요. 이날 직접 올리면 다음 날은 다시 고른 시각에 걸려요.' };
-  var near = times.filter(function(t) { return t !== last && Math.abs(t - at) < YOUTUBE_GAP_MS; });
-  if (near.length) return { hand: HAND_YOUTUBE + ' — Buffer는 유튜브를 24시간에 하나만 받는데 다른 유튜브 예약(' + when(near[0]) + ')과 24시간이 안 돼요. Buffer로 보내려면 그 예약을 Buffer에서 지우고 날짜 순서대로 다시 「게시」해 주세요.' };
-  return { at: at };
 }
 
 function publish_(input) {
   checkPublishCode_(input.code);
   var platforms = Array.isArray(input.platforms) ? input.platforms : [];
   if (!platforms.length || platforms.some(function(p, i) { return (PUBLISH_PLATFORMS.indexOf(p) < 0 && p !== 'threads') || platforms.indexOf(p) !== i; })) throw userError_('올릴 곳을 골라주세요.');
-  var buffered = platforms.filter(function(p) { return p !== 'threads'; }); // the video places; 스레드 needs no video (v2.29.0)
+  var video = platforms.some(function(p) { return p !== 'threads'; }); // 스레드 needs no video (v2.29.0)
   var due = new Date(String(input.dueAt || ''));
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(input.dueAt || '')) || isNaN(due.getTime())) throw userError_('예약 날짜와 시간을 확인해주세요.');
   if (due.getTime() < Date.now() + 2 * 60000) throw userError_('예약 시간은 지금부터 2분 뒤 이후로 골라주세요.');
@@ -303,10 +266,9 @@ function publish_(input) {
       entry.instagramType = input.instagramType;
     }
     if (platforms.indexOf('instagram') >= 0 && carouselProduct_(entry)) throw userError_('이 상품은 인스타 캐러셀이라 릴스로 예약하지 않아요. 캐러셀은 직접 올려요.');
-    if (buffered.length && !videoPublicId_(entry.videoUrl)) throw userError_('게시할 영상이 없어요. 루미에게 「No.' + (entry.inpockNo || '○○○') + ' 영상 올려줘」라고 해 주세요.');
+    if (video && !videoPublicId_(entry.videoUrl)) throw userError_('게시할 영상이 없어요. 루미에게 「No.' + (entry.inpockNo || '○○○') + ' 영상 올려줘」라고 해 주세요.');
     platforms.forEach(function(p) { if (['업로드완료', '예약됨'].indexOf(entry[p + 'Status']) >= 0) throw userError_(PUBLISH_LABELS[p] + '은(는) 이미 ' + entry[p + 'Status'] + '이에요.'); });
-    var channels = buffered.length ? bufferChannels_() : {}; var results = {};
-    var others = rows.map(function(row, i) { return i !== index && row[0] ? rowEntry_(row) : null; });
+    var channels = platforms.some(function(p) { return BUFFER_PLATFORMS.indexOf(p) >= 0; }) ? bufferChannels_() : {}; var results = {};
     // Each place on its own: a failure is recorded as 「오류」 and the others still go ahead.
     platforms.forEach(function(p) {
       if (p === 'threads') { // v2.29.0: checked and recorded now, posted by syncThreads_ once the time has passed (the API cannot schedule)
@@ -316,20 +278,15 @@ function publish_(input) {
         setPublishError_(entry, 'threads', ''); results.threads = { ok: true }; return;
       }
       try {
+        if (p === 'youtube') { results.youtube = requestYoutube_(entry, due); return; } // v2.31.0: recorded now, uploaded by syncYoutube_
         // The record says not posted, but Buffer may still hold an earlier post (record cleared by hand): never post twice.
         var earlier = entry[p + 'PostId'] ? bufferPost_(entry[p + 'PostId']) : null;
         if (earlier && earlier.status !== 'error') { applyPost_(entry, p, earlier); results[p] = { ok: false, error: '이미 Buffer에 ' + (earlier.status === 'sent' ? '게시돼' : '예약돼') + ' 있어서 다시 걸지 않았어요.' }; return; }
-        var at = due; // v2.30.0: YouTube waits for Buffer's 24-hour limit, or is left for a hand upload
-        if (p === 'youtube') {
-          var slot = youtubeSlot_(bufferYoutubeTimes_(others), due.getTime());
-          if (slot.hand) { entry.youtubeStatus = '오류'; entry.youtubeDate = kst_(due); entry.youtubeLink = ''; setPublishError_(entry, p, slot.hand); results[p] = { ok: false, error: slot.hand }; return; }
-          at = new Date(slot.at);
-        }
-        entry[p + 'PostId'] = createBufferPost_(entry, p, channels[p], at.toISOString());
-        entry[p + 'Status'] = '예약됨'; entry[p + 'Date'] = kst_(at); entry[p + 'Link'] = '';
-        setPublishError_(entry, p, ''); results[p] = at.getTime() === due.getTime() ? { ok: true } : { ok: true, note: 'Buffer 하루 한도(24시간에 하나) 때문에 ' + kst_(at).slice(11) + '로 미뤘어요.' };
+        entry[p + 'PostId'] = createBufferPost_(entry, p, channels[p], due.toISOString());
+        entry[p + 'Status'] = '예약됨'; entry[p + 'Date'] = kst_(due); entry[p + 'Link'] = '';
+        setPublishError_(entry, p, ''); results[p] = { ok: true };
       } catch (error) {
-        var message = error && error.userSafe ? error.message : 'Buffer 예약 중 오류가 났어요.';
+        var message = error && error.userSafe ? error.message : '예약 중 오류가 났어요.';
         entry[p + 'Status'] = '오류'; setPublishError_(entry, p, message); results[p] = { ok: false, error: message };
       }
     });
@@ -347,6 +304,7 @@ function syncPublishing() {
   try { syncDrafts_(); } catch (_) {} // v2.21.0: drafts of done or old requests leave Cloudinary (Requests.js) — no Buffer either
   try { syncLongform_(); } catch (_) {} // v2.28.0: 롱폼 links of EPs just gone public (Longform.js) — YouTube, not Buffer; its own errors are kept there
   try { syncThreads_(); } catch (_) {} // v2.29.0: 스레드 posts whose time has passed and the token's refresh (Threads.js) — no Buffer; errors stay on the row
+  try { syncYoutube_(); } catch (_) {} // v2.31.0: 유튜브 uploads, thumbnails and results (Youtube.js) — no Buffer; errors stay on the row
   if (bufferLimitedAt_()) return; // resting after Buffer's 「too many」; the first run after the hour catches up
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return; // a save is running; the next run catches up
@@ -354,7 +312,7 @@ function syncPublishing() {
     var sheet = getContentSheet_(); var now = Date.now();
     var entries = readSheetRows_(sheet).map(function(row) { return row[0] ? rowEntry_(row) : null; });
     var before = entries.map(function(entry) { return JSON.stringify(entry); });
-    var waiting = function(entry, p) { return entry[p + 'Status'] === '예약됨' && entry[p + 'PostId']; };
+    var waiting = function(entry, p) { return entry[p + 'Status'] === '예약됨' && entry[p + 'PostId'] && !(p === 'youtube' && ownYoutube_(entry.youtubePostId)); }; // youtube: only posts Buffer made before v2.31.0
     var due = [];
     entries.forEach(function(entry) { if (entry) PUBLISH_PLATFORMS.forEach(function(p) { if (waiting(entry, p) && kstTime_(entry[p + 'Date']) <= now) due.push(entry[p + 'PostId']); }); });
     var posts = null;
@@ -378,18 +336,19 @@ function syncPublishing() {
 // so the server reads them once a day after METRICS_HOUR, all posted places of the last 30 days in one call.
 // Stored per place: { youtube: { views, reactions, … }, …, at: { youtube: Buffer's update time, … } }. A read Buffer made
 // within an hour of posting is skipped (it says 0 then), so the web shows 「아직」 instead of 0.
+// v2.31.0: the YouTube places come from YouTube itself (Youtube.js youtubeMetrics_), by the post link — a Short put up by hand counts too.
 var METRICS_HOUR = 18, METRICS_DAYS = 30;
 var METRIC_TYPES = ['views', 'reactions', 'comments', 'shares', 'saves', 'reach', 'averageTimeWatched'];
 function parseMetrics_(text) { try { var value = JSON.parse(text || '{}'); return value && typeof value === 'object' ? value : {}; } catch (_) { return {}; } }
 function syncMetrics_(entries, now) {
   var stamp = kst_(new Date(now)); var day = stamp.slice(0, 10);
   if (Number(stamp.slice(11, 13)) < METRICS_HOUR || publishProps_().getProperty('METRICS_DAY') === day) return;
-  var asks = [];
+  var asks = [], recent = function(entry, p) { return entry[p + 'Status'] === '업로드완료' && now - kstTime_(entry[p + 'Date']) < METRICS_DAYS * 864e5; };
   entries.forEach(function(entry) {
-    if (entry) PUBLISH_PLATFORMS.forEach(function(p) {
-      if (entry[p + 'Status'] === '업로드완료' && entry[p + 'PostId'] && now - kstTime_(entry[p + 'Date']) < METRICS_DAYS * 864e5) asks.push({ entry: entry, p: p, id: entry[p + 'PostId'] });
-    });
+    if (entry) BUFFER_PLATFORMS.forEach(function(p) { if (recent(entry, p) && entry[p + 'PostId']) asks.push({ entry: entry, p: p, id: entry[p + 'PostId'] }); });
   });
+  var shorts = entries.filter(function(entry) { return entry && recent(entry, 'youtube') && youtubeId_(entry.youtubeLink) && now - kstTime_(entry.youtubeDate) > 3600e3; });
+  var refused = null; try { if (shorts.length) youtubeMetrics_(shorts); } catch (error) { refused = error; } // Buffer's places are read all the same
   // v2.24.0: BUFFER_BATCH places a call (about five calls a day at three posts a day). Before, one call held every place, and
   // from 2026-11-21 Buffer refused it as too many aliases; the refusal was swallowed, so 「지표」 stood still for three days.
   var read = bufferPostBatches_(asks.map(function(ask) { return ask.id; }), ' { sentAt metricsUpdatedAt metrics { type value } }');
@@ -398,9 +357,7 @@ function syncMetrics_(entries, now) {
     var updated = new Date(post.metricsUpdatedAt).getTime();
     if (post.sentAt && updated - new Date(post.sentAt).getTime() < 3600e3) return;
     var numbers = {}; post.metrics.forEach(function(metric) { if (METRIC_TYPES.indexOf(metric.type) >= 0 && isFinite(metric.value)) numbers[metric.type] = Math.round(Number(metric.value) * 100) / 100; });
-    var stored = parseMetrics_(ask.entry.metrics); stored[ask.p] = numbers;
-    stored.at = stored.at && typeof stored.at === 'object' ? stored.at : {}; stored.at[ask.p] = kst_(new Date(updated));
-    ask.entry.metrics = JSON.stringify(stored);
+    storeMetrics_(ask.entry, ask.p, numbers, new Date(updated));
   });
   // The batches that answered are kept either way. Buffer refusing the query itself would refuse it again today, so the day is
   // marked; a network error or 「too many」 is not, and a later run reads again.
@@ -410,8 +367,14 @@ function syncMetrics_(entries, now) {
     if (read.failed.every(function(item) { return item.error.graphql; })) publishProps_().setProperty('METRICS_DAY', day);
     return;
   }
-  publishProps_().deleteProperty('METRICS_ERROR'); // no error = no property (status reads it as null). v2.26.0: not '' — the editor's 스크립트 속성 refuses to save while a row is empty
+  if (refused) setMetricsError_(refused, shorts.length, shorts.length + asks.length); // tomorrow again
+  else publishProps_().deleteProperty('METRICS_ERROR'); // no error = no property (status reads it as null). v2.26.0: not '' — the editor's 스크립트 속성 refuses to save while a row is empty
   publishProps_().setProperty('METRICS_DAY', day);
+}
+function storeMetrics_(entry, platform, numbers, at) {
+  var stored = parseMetrics_(entry.metrics); stored[platform] = numbers;
+  stored.at = stored.at && typeof stored.at === 'object' ? stored.at : {}; stored.at[platform] = kst_(at);
+  entry.metrics = JSON.stringify(stored);
 }
 // v2.24.0: the last failed 「지표」 read — { at, message, missed, total } in 「status」 (publishing.metricsError) until a read works.
 function setMetricsError_(error, missed, total) {

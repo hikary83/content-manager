@@ -1,4 +1,4 @@
-# HIKARY 콘텐츠 관리 v3.17.4
+# HIKARY 콘텐츠 관리 v3.18.0
 
 2026-11-06 · GitHub Pages + Google Apps Script + Google Sheets. 콘텐츠는 Claude에서 만든다.
 
@@ -6,7 +6,7 @@
 
 - 작업 기준은 저장소 맨 위 [CLAUDE.md](CLAUDE.md)(지시서)입니다. 어느 PC에서든 Claude가 이 파일을 먼저 읽습니다.
 - `docs/`: 「기록」(업로드 관리)·「상품 찾기」 두 탭. Pages 설정은 `main` / `/docs`.
-- `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`) · `longforms` · `longform` · `sotong` · `longformDoc` · `longformSave`(v3.12.0, `backend/Longform.js` — 드라이브 읽기 전용, 「롱폼」 탭은 웹 정보 탭 · 등록 도구가 써요), 시간 트리거 `syncPublishing`. Gemini 동작은 되돌리기 대비로 남아 있습니다.
+- `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`) · `longforms` · `longform` · `sotong` · `longformDoc` · `longformSave`(v3.12.0, `backend/Longform.js` — 드라이브 읽기 전용, 「롱폼」 탭은 웹 정보 탭 · 등록 도구가 써요), 시간 트리거 `syncPublishing`(YouTube 쇼츠 올리기는 v3.18.0부터 `backend/Youtube.js`). Gemini 동작은 되돌리기 대비로 남아 있습니다.
 - `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video` — v3.17.4부터 맨 앞 0.3초에 `cover.png`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. 게시 예정일(`plan <No.> <날짜>`)은 v3.14.0. 롱폼 예약 한 줄(`longform-reserve <EP> "날짜 시각"`)은 v3.16.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
 - `scripts/preview-mock.mjs`: 가짜 데이터로 웹 확인 (http://127.0.0.1:4175/). `scripts/preview-content.mjs`: 실제 서버로 웹 확인 (http://127.0.0.1:4173/).
 - `scripts/reel/`: 사진 4장 + `video-job.json` → ffmpeg 무자막 MP4.
@@ -14,6 +14,31 @@
 - `app/`, `worker/`, `db/` 등은 이전 Sites/React 코드입니다. Pages 배포에는 포함하지 않습니다. 백업 태그: `legacy-chatgpt-sites-2026-08-11`.
 
 ## 최초 연결
+
+### v3.18.0 유튜브 쇼츠 직접 예약 (2026-12-29, 서버 2.31.0)
+
+- HIKARY님 승인: "buffer에 예약된거 내일꺼부터 다 지우고 api 형태로 바꾸자" (2026-12-29)
+- 왜: Buffer 무료 요금제의 유튜브 한도에 자꾸 걸렸어요 — 289 · 291은 하루 하나 한도, 302는 Buffer가 구글에서 받은 하루 몫이 17:00까지 다 차서 「limit of 0 posts per 24 hours」 (12-29).
+- 이제 유튜브 쇼츠는 우리 서버(`backend/Youtube.js`)가 YouTube Data API로 올려요. 인스타 · 틱톡은 Buffer, 스레드는 Threads API 그대로예요.
+  - 「게시」는 운영대장에 「예약됨」 · 고른 시각 · 예약 ID `upload`만 적어요.
+  - 10분 트리거 `syncPublishing`이 Cloudinary 영상을 받아 **비공개 + 예약 시각**으로 올리고, 예약 ID를 유튜브 영상 ID로 바꿔요. 시각이 지났거나 2분도 안 남았으면 바로 공개로 올리고, 6시간 넘게 지났으면 올리지 않고 「오류」예요.
+  - 올리기 전에 허용한 채널이 HikaryVibe인지 봐요. 아니면 아무것도 올리지 않아요.
+  - 처리가 끝나면 `coverUrl`을 썸네일로 넣어요. 못 넣으면 예약은 두고 이유만 남겨요.
+  - 시각이 지나면 유튜브에 물어 공개됐으면 업로드완료 · 날짜 · 링크를 채워요. 한 시간이 지나도 비공개거나 거절 · 처리 실패면 「오류」예요.
+  - 유튜브 조회수 · 좋아요 · 댓글도 유튜브에서 받아요 (Buffer로 올린 예전 것과 손으로 올린 것도 링크로). 평균 시청은 이 API에 없어요.
+- 두 번 올리지 않기: 첫 바이트를 보내기 전에 올리는 자리(이어 올리기 주소)를 스크립트 속성 `YOUTUBE_JOBS`에 적어요. 끊기면 새로 올리지 않고 그 자리에 먼저 물어요. 자리가 없어져서 알 수 없으면 멈추고 「유튜브 스튜디오에 이 영상이 없을 때만 다시 게시해 주세요」를 남겨요. **`YOUTUBE_JOBS`는 손으로 지우지 않아요.**
+- 없앤 것: v3.17.3의 유튜브 24시간 간격 늦추기와 「직접 올려 주세요」.
+- 「게시」 뒤에 시각을 바꾸려면 유튜브 스튜디오에서 바꿔요 (운영대장은 그 시각을 따라가요). 인스타 · 틱톡은 Buffer에서요.
+- 권한: `appsscript.json`에 `youtube.upload` · `youtube.readonly`와 고급 서비스 YouTube v3. 새 열쇠는 없어요 — 스크립트 주인의 구글 허용을 써요.
+- 편집기에서 ▶로 돌리는 함수:
+  - `youtubeCheck`: 허용을 받고 채널 이름을 로그에 적어요. 아무것도 올리지 않아요.
+  - `moveYoutube`: 303~308 유튜브를 12-30 ~ 1-4 07:55로 옮기는 한 번짜리예요. 두 번 돌려도 두 번 올라가지 않아요. 다 옮기면 지워도 돼요.
+- 배포 순서 (권한이 늘어서 순서를 지켜요 — 트리거는 편집기의 최신 코드로 돌고, 웹은 배포한 버전으로 돌아요):
+  1. `clasp push`
+  2. 바로 편집기에서 `youtubeCheck` ▶ → 개인 계정으로 허용 → 로그의 「✅ 유튜브 연결됐어요: HikaryVibe」
+  3. `create-version` · `update-deployment` → 웹 푸시
+  4. 편집기에서 `moveYoutube` ▶
+  - 1과 2 사이에는 트리거가 권한이 없다고 멈출 수 있어요. 허용이 안 되면 앞 버전을 다시 `push`해요.
 
 ### v3.17.4 영상 맨 앞에 썸네일 (2026-12-24, 서버 2.30.2)
 

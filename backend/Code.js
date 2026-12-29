@@ -1,9 +1,9 @@
 /* HIKARY only. No credentials or endpoints from kic-worktools. */
-var SERVICE_VERSION = '2.30.2';
+var SERVICE_VERSION = '2.31.0';
 // Columns 1-14 are the original ledger. 15-21 (v1.7.0), 22-27 (v2.2.0), 28-30 (v2.3.0), 31-36 (v2.6.0), 37 (v2.9.0), 38 (v2.10.0), 39-40 (v2.13.0), 41 (v2.15.0), 42 (v2.27.0) and 43-49 (v2.29.0) are appended so existing rows never move.
 // v2.2.0: one row per product. Instagram columns are the reel; the card news (carousel) has its own upload columns.
 // v2.3.0: KittyChat keyword and DM text, and a small Inpock thumbnail as a data URL. 「카드뉴스 문구」 is no longer filled.
-// v2.6.0: 「게시」 (Publish.js) — the hosted video, the Buffer post of each place and the last publishing errors.
+// v2.6.0: 「게시」 (Publish.js) — the hosted video, the Buffer post of each place (YouTube since v2.31.0: our own upload, Youtube.js) and the last publishing errors.
 var LEGACY_HEADER_COUNT = 14;
 var CONTENT_HEADERS = ['콘텐츠 ID', '등록일', '카테고리', '상품명', '원본 링크', '변환 링크', '대본', 'YouTube 게시글', 'YouTube 상태', 'Instagram 게시글', 'Instagram 상태', 'TikTok 게시글', 'TikTok 상태', '비고', '형식', 'YouTube 업로드일', 'YouTube 링크', 'Instagram 업로드일', 'Instagram 링크', 'TikTok 업로드일', 'TikTok 링크', 'Instagram 캐러셀 상태', 'Instagram 캐러셀 업로드일', 'Instagram 캐러셀 링크', '카드뉴스 문구', '인포크 No.', '인포크 타이틀', '키티챗 키워드', '키티챗 DM 문구', '인포크 이미지', '영상 주소', '영상 올린 날', 'YouTube 예약 ID', 'Instagram 예약 ID', 'TikTok 예약 ID', '게시 오류', '커버 이미지', '인스타 형식', '인포크 등록일', '키티챗 연결일', '지표', '예정일', '스레드 게시글', '스레드 답글', '스레드 이미지', '스레드 상태', '스레드 업로드일', '스레드 링크', '스레드 게시 ID'];
 var CONTENT_KEYS = ['id', 'createdAt', 'category', 'productName', 'sourceUrl', 'affiliateUrl', 'script', 'youtube', 'youtubeStatus', 'instagram', 'instagramStatus', 'tiktok', 'tiktokStatus', 'notes', 'format', 'youtubeDate', 'youtubeLink', 'instagramDate', 'instagramLink', 'tiktokDate', 'tiktokLink', 'carouselStatus', 'carouselDate', 'carouselLink', 'carouselScript', 'inpockNo', 'inpockTitle', 'kittyKeyword', 'kittyDm', 'inpockImage', 'videoUrl', 'videoDate', 'youtubePostId', 'instagramPostId', 'tiktokPostId', 'publishError', 'coverUrl', 'instagramType', 'inpockLinkedAt', 'kittyLinkedAt', 'metrics', 'planDate', 'threads', 'threadsReply', 'threadsImages', 'threadsStatus', 'threadsDate', 'threadsLink', 'threadsPostId'];
@@ -70,7 +70,7 @@ function doPost(event) {
     else if (action === 'longformDoc') data = readLongformDoc_(payload);
     else if (action === 'sotong') data = readSotong_(payload);
     else if (action === 'longformSave') data = saveLongform_(payload);
-    else if (action === 'publish') data = publish_(payload); // v2.6.0: 「게시」 through Buffer (Publish.js), needs PUBLISH_CODE
+    else if (action === 'publish') data = publish_(payload); // v2.6.0: 「게시」 through Buffer, YouTube (Youtube.js) and Threads (Publish.js), needs PUBLISH_CODE
     else if (action === 'analyze') data = analyzeProduct_(payload.url);
     else if (action === 'image') data = readImage_(payload.url);
     else if (action === 'generate') data = generateContent_(payload);
@@ -174,8 +174,8 @@ function saveEntry_(input) {
 // Call with the script lock held. Publish.js writes through here too.
 function writeEntry_(sheet, rowNumber, entry) {
   // Upload dates are written as text so Sheets does not turn 「2026-11-10 19:30」 into a date in its own time zone.
-  // v2.14.0: the 2.13.0 tick days (…LinkedAt) too — they were stored as sheet dates.
-  var output = CONTENT_KEYS.map(function(key) { return /Date$|LinkedAt$/.test(key) && entry[key] ? "'" + entry[key] : sheetLiteral_(entry[key]); });
+  // v2.14.0: the 2.13.0 tick days (…LinkedAt) too — they were stored as sheet dates. v2.31.0: post ids too — a YouTube id like 12345678e10 would turn into a number.
+  var output = CONTENT_KEYS.map(function(key) { return /Date$|LinkedAt$|PostId$/.test(key) && entry[key] ? "'" + entry[key] : sheetLiteral_(entry[key]); });
   if (rowNumber > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 100);
   var range = sheet.getRange(rowNumber, 1, 1, CONTENT_HEADERS.length);
   range.setValues([output]);

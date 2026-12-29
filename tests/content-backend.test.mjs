@@ -32,10 +32,11 @@ function runtime({ legacy = false } = {}) {
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     SpreadsheetApp: { openById: () => book, newDataValidation: () => validation, flush() {} },
     ContentService: { MimeType:{JSON:'application/json'},createTextOutput: text => ({text,setMimeType() {return this;}}) },
+    ScriptApp: { getOAuthToken: () => 'owner-token', AuthMode: { FULL: 'FULL' }, requireScopes() {} },
     UrlFetchApp: { fetch() { fetches++; throw new Error('unexpected network'); } },
     CacheService: { getScriptCache: () => ({ get: key => cache.get(key) ?? null, put: (key, value) => cache.set(key, value) }) }
   });
-  for (const name of ['Code','Product','Gemini','Coupang','Requests','Publish','Auth','Study','Settings','Longform','Threads']) vm.runInContext(readFileSync(new URL(`../backend/${name}.js`,import.meta.url),'utf8'),context);
+  for (const name of ['Code','Product','Gemini','Coupang','Requests','Publish','Auth','Study','Settings','Longform','Threads','Youtube']) vm.runInContext(readFileSync(new URL(`../backend/${name}.js`,import.meta.url),'utf8'),context);
   props.set('TOOL_KEY', TOOL);
   const raw = context.doPost; context.doPost = event => { const body = JSON.parse(event.postData.contents); if (!('token' in body)) body.token = TOOL; return raw({ postData: { contents: JSON.stringify(body) } }); };
   return { context, rows, props, tabs, cache, writes: () => writes, fetches: () => fetches };
@@ -251,7 +252,47 @@ test('요청은 쿠팡 주소·파트너스 링크 모양을 확인하고, 상�
   assert.deepEqual(left.map(r=>r.status),['대기','완료']);
 });
 
-// v2.6.0 「게시」 (Publish.js): Buffer schedules, a time trigger records the results, the Cloudinary video goes once all is up.
+// v2.31.0 a fake YouTube (Youtube.js): resumable sessions that remember their bytes, videos, thumbnails. `fault` may answer a call
+// itself (return a reply) or break after YouTube did its part (return 'lost': the answer never arrives).
+function shortsChannel() {
+  const yt = { channel: { id: 'UCR_1QiafbgzUTqjSMNhKhjQ', snippet: { title: 'HikaryVibe' } }, size: 1000, sessions: new Map(), videos: new Map(), thumbs: [], puts: [], fault: () => null, take: Infinity };
+  const reply = (code, body = {}, headers = {}) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body), getAllHeaders: () => headers });
+  const refuse = (code, reason, message) => reply(code, { error: { code, message, errors: [{ reason }] } });
+  const answer = (url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer owner-token');
+    const at = new URL(url), step = at.pathname.replace('/upload/youtube/v3/', 'upload:').replace('/youtube/v3/', '');
+    if (step === 'channels') return reply(200, { items: yt.channel ? [yt.channel] : [] });
+    if (step === 'videos') return reply(200, { items: at.searchParams.get('id').split(',').filter(id => yt.videos.has(id)).map(id => ({ id, ...yt.videos.get(id) })) });
+    if (step === 'upload:thumbnails/set') { yt.thumbs.push(at.searchParams.get('videoId')); return reply(200); }
+    if (options.method === 'post') {
+      assert.equal(options.headers['X-Upload-Content-Length'], String(yt.size)); const key = 's' + (yt.sessions.size + 1);
+      yt.sessions.set(key, { body: JSON.parse(options.payload), got: 0, id: '' }); return reply(200, {}, { Location: `https://www.googleapis.com/upload/youtube/v3/videos?upload_id=${key}` });
+    }
+    const session = yt.sessions.get(at.searchParams.get('upload_id')); if (!session) return refuse(404, 'notFound', 'gone');
+    const range = options.headers['Content-Range']; yt.puts.push(range);
+    const part = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
+    if (part) {
+      assert.deepEqual([Number(part[1]), Number(part[3])], [session.got, yt.size]); assert.deepEqual([options.payload.from, options.payload.to], [session.got, Number(part[2])], '보낸 바이트와 적은 범위가 같다');
+      session.got = Math.min(Number(part[2]) + 1, session.got + yt.take);
+    } else { assert.equal(range, 'bytes */' + yt.size); assert.equal(options.payload, ''); }
+    if (session.got < yt.size) return reply(308, {}, session.got ? { Range: 'bytes=0-' + (session.got - 1) } : {});
+    if (!session.id) { session.id = 'vid0000000' + (yt.videos.size + 1); yt.videos.set(session.id, { status: { uploadStatus: 'uploaded', ...session.body.status }, snippet: session.body.snippet, processingDetails: { processingStatus: 'processing' } }); }
+    return reply(201, { id: session.id, status: yt.videos.get(session.id).status });
+  };
+  yt.fetch = (url, options) => {
+    const step = `${options.method || 'get'} ${new URL(url).pathname.split('/v3/')[1]}` + (options.method === 'put' && options.payload === '' ? ' ?' : '');
+    const fault = yt.fault(step, refuse); if (fault && fault !== 'lost') return fault;
+    const done = answer(url, options); if (fault === 'lost') throw new Error('timeout'); return done;
+  };
+  yt.file = (url, options) => { // Cloudinary's delivery address: the video in parts, the cover whole
+    const blob = extra => ({ getContentType: () => 'image/png', ...extra });
+    if (url.includes('/image/')) return { ...reply(200), getBlob: () => blob({ cover: true }) };
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(options.headers.Range).map(Number); const last = Math.min(to, yt.size - 1);
+    return { ...reply(206, {}, { 'Content-Range': `bytes ${from}-${last}/${yt.size}` }), getBlob: () => blob({ from, to: last }) };
+  };
+  return yt;
+}
+// v2.6.0 「게시」 (Publish.js): Buffer schedules (YouTube: our own upload, v2.31.0), a time trigger records the results, the Cloudinary video goes once all is up.
 const VIDEO = 'https://res.cloudinary.com/mycloud/video/upload/v17/hikary/abc.mp4';
 const CODE = 'open-sesame';
 function publishEnv({ fail = {} } = {}) {
@@ -259,11 +300,13 @@ function publishEnv({ fail = {} } = {}) {
   for (const [key, value] of Object.entries({ BUFFER_API_KEY: 'buffer-example', CLOUDINARY_CLOUD_NAME: 'mycloud', CLOUDINARY_API_KEY: '123', CLOUDINARY_API_SECRET: 'cloud-secret', PUBLISH_CODE: CODE })) env.props.set(key, value);
   env.context.METRICS_HOUR = 24; // v2.15.0: no daily metrics read unless a test asks (the real hour would make runs differ)
   env.props.set('CLOUDINARY_USAGE', JSON.stringify({ fetchedAt: Date.now(), credits: { used: 1, limit: 25, percent: 4 } })); // v2.23.0: fresh, so status does not read usage here
-  const sent = []; const posts = new Map(); let next = 0; const limit = { on: false };
+  const sent = []; const posts = new Map(); let next = 0; const limit = { on: false }; const yt = shortsChannel();
   const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
   env.context.UrlFetchApp.fetch = (url, options) => {
     sent.push({ url, options });
     if (url.startsWith('https://api.cloudinary.com/')) return reply(200, { result: 'ok' });
+    if (url.startsWith('https://www.googleapis.com/')) return yt.fetch(url, options);
+    if (url.startsWith('https://res.cloudinary.com/mycloud/')) return yt.file(url, options);
     assert.equal(url, 'https://api.buffer.com');
     if (limit.on) return reply(429, { errors: [{ message: 'Too many requests from this client.', extensions: { code: 'RATE_LIMIT_EXCEEDED', window: '24h' } }] });
     const query = JSON.parse(options.payload).query;
@@ -290,7 +333,7 @@ function publishEnv({ fail = {} } = {}) {
   const mutations = () => sent.filter(item => item.url === 'https://api.buffer.com' && JSON.parse(item.options.payload).query.startsWith('mutation')).map(item => JSON.parse(item.options.payload).query);
   // v2.14.0: the sync asks only about places whose time has passed — move every 예약됨 place's time into the past.
   const due = () => { const now = entry(); env.context.saveEntry_({ ...now, ...Object.fromEntries(['youtube', 'instagram', 'tiktok'].filter(p => now[p + 'Status'] === '예약됨').map(p => [p + 'Date', '2026-01-02 08:45'])) }); };
-  return { env, sent, posts, call, entry, input, dueAt, mutations, due, limit };
+  return { env, sent, posts, call, entry, input, dueAt, mutations, due, limit, yt };
 }
 test('v2.6.0 게시는 비밀번호가 맞아야 하고, 5번 틀리면 1시간 막으며 그동안 Buffer를 부르지 않는다', () => {
   const { env, sent, call } = publishEnv();
@@ -305,18 +348,16 @@ test('v2.6.0 게시는 고른 곳마다 Buffer 예약을 걸고 예약됨·예�
   const { sent, call, entry, dueAt, mutations } = publishEnv();
   const result = call({ platforms: ['youtube', 'instagram', 'tiktok'] });
   assert.equal(result.ok, true); assert.deepEqual(Object.values(result.data.results).map(item => item.ok), [true, true, true]);
-  const [youtube, instagram, tiktok] = mutations(); assert.equal(mutations().length, 3);
-  assert.match(youtube, /channelId: "yt1"/); assert.match(youtube, /title: "여기 어디게\? #여행"/); assert.match(youtube, /text: "설명 본문"/);
-  assert.match(youtube, /categoryId: "19", privacy: public, madeForKids: false/); assert.doesNotMatch(youtube, /thumbnailOffset/);
+  const [instagram, tiktok] = mutations(); assert.equal(mutations().length, 2, '유튜브는 Buffer에 걸지 않는다 (v2.31.0)');
   assert.match(instagram, /channelId: "ig1"/); assert.match(instagram, /text: "인스타 글"/); assert.match(instagram, /instagram: \{ type: reel, shouldShareToFeed: true \}/); assert.match(instagram, /thumbnailOffset: 100 /);
   assert.match(tiktok, /channelId: "tt1"/); assert.match(tiktok, /text: "틱톡 글"/); assert.match(tiktok, /thumbnailOffset: 100 /);
   for (const query of mutations()) { assert.match(query, /schedulingType: automatic, mode: customScheduled/); assert.ok(query.includes(`dueAt: "${dueAt}"`)); assert.ok(query.includes(`url: "${VIDEO}"`)); }
   assert.equal(sent[0].options.headers.Authorization, 'Bearer buffer-example');
   const saved = entry();
   assert.deepEqual([saved.youtubeStatus, saved.instagramStatus, saved.tiktokStatus, saved.carouselStatus], ['예약됨', '예약됨', '예약됨', '미업로드']);
-  assert.deepEqual([saved.youtubePostId, saved.instagramPostId, saved.tiktokPostId], ['post1', 'post2', 'post3']);
+  assert.deepEqual([saved.youtubePostId, saved.instagramPostId, saved.tiktokPostId], ['upload', 'post1', 'post2']);
   assert.equal(saved.youtubeDate, new Date(dueAt).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16));
-  assert.match(call({ platforms: ['tiktok'] }).error, /이미 예약됨/); assert.equal(mutations().length, 3);
+  assert.match(call({ platforms: ['tiktok'] }).error, /이미 예약됨/); assert.equal(mutations().length, 2);
 });
 test('v2.6.0 한 곳이 실패해도 나머지는 예약하고, 우리 Cloudinary 영상·시간·revision이 맞지 않으면 Buffer를 부르지 않는다', () => {
   const { env, call, entry, input, mutations, sent } = publishEnv({ fail: { tt1: 'Video is too short' } });
@@ -331,22 +372,23 @@ test('v2.6.0 한 곳이 실패해도 나머지는 예약하고, 우리 Cloudinar
     env.context.saveEntry_({ ...entry(), videoUrl: url });
     assert.match(call({ platforms: ['instagram'] }).error, /게시할 영상이 없어요/);
   }
-  assert.equal(sent.length, before); assert.equal(mutations().length, 2); assert.equal(input.id, entry().id);
+  assert.equal(sent.length, before); assert.equal(mutations().length, 1); assert.equal(input.id, entry().id);
 });
 test('v2.6.0 결과 받기: 게시됨은 업로드완료·링크·시간, 실패는 오류, 모두 올라가거나 보류면 Cloudinary 영상을 지운다', () => {
   const { env, sent, posts, call, entry, due } = publishEnv();
-  call({ platforms: ['youtube', 'instagram', 'tiktok'] }); due();
-  posts.set('post1', { status: 'sent', sentAt: '2026-11-12T09:00:00.000Z', externalLink: 'https://www.youtube.com/watch?v=abc' });
-  posts.set('post2', { status: 'error', error: { message: 'Instagram rejected the video' } });
+  env.context.saveEntry_({ ...entry(), youtubeStatus: '예약됨', youtubeDate: '2026-01-02 08:45', youtubePostId: '6930a1b2c3d4e5f607182930' }); // a YouTube post Buffer took before v2.31.0
+  posts.set('6930a1b2c3d4e5f607182930', { status: 'sent', sentAt: '2026-11-12T09:00:00.000Z', externalLink: 'https://www.youtube.com/watch?v=abc' });
+  call({ platforms: ['instagram', 'tiktok'] }); due();
+  posts.set('post1', { status: 'error', error: { message: 'Instagram rejected the video' } });
   env.context.syncPublishing();
   let saved = entry();
   assert.deepEqual([saved.youtubeStatus, saved.youtubeDate, saved.youtubeLink], ['업로드완료', '2026-11-12 18:00', 'https://www.youtube.com/watch?v=abc']);
   assert.equal(saved.instagramStatus, '오류'); assert.match(saved.publishError, /^인스타 릴스: Buffer 게시 실패 — Instagram rejected the video$/m);
   assert.equal(saved.tiktokStatus, '예약됨'); assert.equal(saved.videoUrl, VIDEO, '예약이 남아 있으면 영상을 지우지 않는다');
   assert.ok(!sent.some(item => item.url.startsWith('https://api.cloudinary.com/')));
-  posts.set('post3', { status: 'sent', sentAt: '2026-11-12T09:01:00.000Z', externalLink: 'https://www.tiktok.com/@hikary.vibe/video/1' });
+  posts.set('post2', { status: 'sent', sentAt: '2026-11-12T09:01:00.000Z', externalLink: 'https://www.tiktok.com/@hikary.vibe/video/1' });
   env.context.saveEntry_({ ...entry(), instagramStatus: '보류' });
-  due(); env.context.syncPublishing(); // the fake post3 kept its future dueAt, which the first run wrote back
+  due(); env.context.syncPublishing(); // the fake post2 kept its future dueAt, which the first run wrote back
   saved = entry(); assert.equal(saved.tiktokStatus, '업로드완료'); assert.equal(saved.videoUrl, ''); assert.equal(saved.videoDate, '');
   const destroy = sent.find(item => item.url.startsWith('https://api.cloudinary.com/'));
   assert.equal(destroy.url, 'https://api.cloudinary.com/v1_1/mycloud/video/destroy');
@@ -357,13 +399,13 @@ test('v2.6.0 결과 받기: 게시됨은 업로드완료·링크·시간, 실패
 });
 test('v2.6.0 손으로 지운 기록이어도 Buffer에 예약이 남아 있으면 두 번 걸지 않고, Buffer에서 지운 예약은 오류로 남긴다', () => {
   const { env, posts, call, entry, mutations, due } = publishEnv();
-  call({ platforms: ['youtube'] });
-  env.context.saveEntry_({ ...entry(), youtubeStatus: '미업로드', youtubeDate: '' });
-  const again = call({ platforms: ['youtube'] }).data.results.youtube;
-  assert.equal(again.ok, false); assert.match(again.error, /이미 Buffer에 예약돼/); assert.equal(mutations().length, 1); assert.equal(entry().youtubeStatus, '예약됨');
+  call({ platforms: ['tiktok'] });
+  env.context.saveEntry_({ ...entry(), tiktokStatus: '미업로드', tiktokDate: '' });
+  const again = call({ platforms: ['tiktok'] }).data.results.tiktok;
+  assert.equal(again.ok, false); assert.match(again.error, /이미 Buffer에 예약돼/); assert.equal(mutations().length, 1); assert.equal(entry().tiktokStatus, '예약됨');
   posts.delete('post1'); due(); env.context.syncPublishing();
-  assert.equal(entry().youtubeStatus, '오류'); assert.match(entry().publishError, /^YouTube: Buffer에서 예약을 찾지 못했어요/m);
-  call({ platforms: ['youtube'] }); assert.equal(mutations().length, 2, '오류였던 곳은 다시 걸 수 있다'); assert.equal(entry().youtubePostId, 'post2');
+  assert.equal(entry().tiktokStatus, '오류'); assert.match(entry().publishError, /^TikTok: Buffer에서 예약을 찾지 못했어요/m);
+  call({ platforms: ['tiktok'] }); assert.equal(mutations().length, 2, '오류였던 곳은 다시 걸 수 있다'); assert.equal(entry().tiktokPostId, 'post2');
 });
 test('v2.6.0 등록 도구의 저장은 영상·예약 칸을 비워 보내도 시트 값을 지키고, 30일 지난 영상은 남은 곳이 있어도 정리한다', () => {
   const { env, sent, entry, input } = publishEnv();
@@ -375,49 +417,136 @@ test('v2.6.0 등록 도구의 저장은 영상·예약 칸을 비워 보내도 �
   env.context.saveEntry_({ ...entry(), videoDate: '2026-01-01 09:00' });
   env.context.syncPublishing(); assert.equal(entry().videoUrl, ''); assert.equal(sent.filter(item => item.url.startsWith('https://api.cloudinary.com/')).length, 1);
 });
-// v2.30.0: Buffer takes one YouTube Short a channel per 24 hours — YouTube moves 24 h + 2 min after the Buffer YouTube post before
-// it, more than 30 min late (or too close to a later one) it is left for a hand upload; hand-posted rows do not count.
-test('v2.30.0 유튜브는 앞 Buffer 유튜브에서 24시간+2분 뒤로 미루고, 30분 넘게 늦거나 뒤 예약과 겹치면 직접 올리는 날로 남긴다', () => {
-  const day = offset => new Date(Date.now() + (3 + offset) * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
-  const at = (offset, time) => Date.parse(`${day(offset)}T${time}:00+09:00`);
-  const kst = ms => new Date(ms).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
-  const yt = (status, offset, time, extra = {}) => ({ youtubeStatus: status, youtubeDate: time ? `${day(offset)} ${time}` : day(offset), youtubePostId: 'old' + offset, ...extra });
-  const slotEnv = others => {
-    const p = publishEnv(); for (const other of others) p.env.context.saveEntry_({ ...sample(), ...other });
-    const mine = () => p.env.context.readEntries_().find(row => row.id === p.input.id);
-    const go = (ms, platforms = ['youtube', 'tiktok']) => JSON.parse(p.env.context.doPost({ postData: { contents: JSON.stringify({ action: 'publish', payload: { id: p.input.id, revision: mine().revision, dueAt: new Date(ms).toISOString(), code: CODE, platforms } }) } }).text).data.results;
-    const dueOf = channel => p.mutations().filter(query => query.includes(`channelId: "${channel}"`)).map(query => kst(Date.parse(/dueAt: "([^"]+)"/.exec(query)[1])));
-    return { ...p, mine, go, dueOf };
-  };
-  // 24시간 안: 07:55 → 07:57, 운영대장도 07:57, 틱톡은 그대로 07:55
-  let s = slotEnv([yt('예약됨', -1, '07:55')]); let r = s.go(at(0, '07:55'));
-  assert.equal(r.youtube.ok, true); assert.match(r.youtube.note, /07:57로 미뤘어요/); assert.equal(r.tiktok.note, undefined);
-  assert.deepEqual(s.dueOf('yt1'), [`${day(0)} 07:57`]); assert.deepEqual(s.dueOf('tt1'), [`${day(0)} 07:55`]);
-  assert.deepEqual([s.mine().youtubeStatus, s.mine().youtubeDate, s.mine().tiktokDate], ['예약됨', `${day(0)} 07:57`, `${day(0)} 07:55`]);
-  // 딱 30분은 미룬다 (08:23 업로드완료 → 08:25)
-  s = slotEnv([yt('업로드완료', -1, '08:23')]); assert.match(s.go(at(0, '07:55')).youtube.note, /08:25/);
-  // 30분 넘음: 유튜브는 Buffer에 걸지 않고 「직접 올려 주세요」 — 틱톡은 그대로, 영상도 남는다
-  s = slotEnv([yt('예약됨', -1, '08:25')]); r = s.go(at(0, '07:55'));
-  assert.equal(r.youtube.ok, false); assert.match(r.youtube.error, /^직접 올려 주세요 — .*08:25.*08:27/); assert.equal(r.tiktok.ok, true);
-  assert.deepEqual(s.dueOf('yt1'), []); assert.deepEqual(s.dueOf('tt1'), [`${day(0)} 07:55`]);
-  assert.deepEqual([s.mine().youtubeStatus, s.mine().youtubeDate, s.mine().youtubePostId], ['오류', `${day(0)} 07:55`, '']);
-  assert.match(s.mine().publishError, /^YouTube: 직접 올려 주세요 — /m); assert.equal(s.mine().videoUrl, VIDEO);
-  // 그날 손으로 올려 기록하면 세지 않아서, 다음 날 상품은 다시 고른 시각(07:55)
-  s.env.context.saveEntry_({ ...s.mine(), youtubeStatus: '업로드완료', youtubeDate: `${day(0)} 12:30`, youtubeLink: 'https://youtube.com/shorts/x' });
-  const next = s.env.context.saveEntry_({ ...sample(), youtube: '제목: 다음 상품 #여행\n\n본문', videoUrl: VIDEO }); const nextRow = () => s.env.context.readEntries_().find(row => row.id === next.id);
-  const nextResult = JSON.parse(s.env.context.doPost({ postData: { contents: JSON.stringify({ action: 'publish', payload: { id: next.id, revision: nextRow().revision, dueAt: new Date(at(1, '07:55')).toISOString(), code: CODE, platforms: ['youtube'] } }) } }).text).data.results;
-  assert.deepEqual([nextResult.youtube.ok, nextResult.youtube.note, nextRow().youtubeDate], [true, undefined, `${day(1)} 07:55`]);
-  // 손으로 올린 줄은 세지 않는다: 날짜만 있는 줄 · 유튜브 오류 줄이 남은 줄(Buffer 실패 뒤 손 기록) · Buffer 예약 ID 없는 줄 · 오류 상태
-  s = slotEnv([yt('업로드완료', -1, ''), yt('업로드완료', -1, '07:55', { publishError: 'YouTube: Buffer 게시 실패 — The daily posting limit for this channel has been reached!' }),
-    yt('업로드완료', -1, '07:56', { youtubePostId: '' }), yt('오류', -1, '07:57')]);
-  r = s.go(at(0, '07:55')); assert.deepEqual([r.youtube.ok, r.youtube.note], [true, undefined]); assert.deepEqual(s.dueOf('yt1'), [`${day(0)} 07:55`]);
-  // 순서 섞임: 늦은 날을 먼저 걸었으면 그 앞날은 직접 올리는 날 (뒤 예약과 24시간이 안 된다) — 미룬 뒤 겹쳐도 같다
-  for (const others of [[yt('예약됨', 1, '07:55')], [yt('예약됨', -1, '07:55'), yt('예약됨', 1, '07:58')]]) {
-    s = slotEnv(others); r = s.go(at(0, '07:55'));
-    assert.equal(r.youtube.ok, false); assert.match(r.youtube.error, /^직접 올려 주세요 — .*다른 유튜브 예약\(.*\)과 24시간이 안 돼요/); assert.deepEqual(s.dueOf('yt1'), []);
+// v2.31.0 유튜브 직접 예약 (Youtube.js): 「게시」 records, the trigger uploads as private + publishAt. The one thing that must never happen
+// is the same video twice, so every way a run can break is played here against a YouTube that remembers its sessions.
+const kstText = ms => new Date(ms).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
+const COVER = 'https://res.cloudinary.com/mycloud/image/upload/v17/hikary/covers/abc.png';
+test('v2.31.0 유튜브: 게시는 기록만 하고, 트리거가 비공개 + 예약 시각으로 올린 뒤 썸네일을 넣고, 공개되면 업로드완료·날짜·링크를 채운다', () => {
+  const { env, sent, call, entry, dueAt, yt, mutations } = publishEnv(); env.context.saveEntry_({ ...entry(), coverUrl: COVER });
+  assert.deepEqual(call({ platforms: ['youtube'] }).data.results, { youtube: { ok: true } });
+  assert.equal(sent.length, 0, '「게시」는 아무것도 부르지 않는다'); assert.deepEqual([entry().youtubeStatus, entry().youtubePostId, entry().youtubeDate], ['예약됨', 'upload', kstText(dueAt)]);
+  env.context.syncPublishing();
+  assert.equal(yt.sessions.size, 1); assert.deepEqual(yt.puts, ['bytes 0-999/1000']); assert.equal(mutations().length, 0);
+  const { snippet, status } = yt.sessions.get('s1').body;
+  assert.deepEqual(snippet, { title: '여기 어디게? #여행', description: '설명 본문', categoryId: '19', defaultLanguage: 'ko', defaultAudioLanguage: 'ko' });
+  assert.deepEqual(status, { privacyStatus: 'private', publishAt: new Date(Math.floor(Date.parse(dueAt) / 60e3) * 60e3).toISOString(), selfDeclaredMadeForKids: false }, 'AI·유료 광고 값은 넣지 않는다');
+  assert.deepEqual([entry().youtubeStatus, entry().youtubePostId, entry().publishError], ['예약됨', 'vid00000001', '']);
+  env.context.syncPublishing(); assert.equal(yt.sessions.size, 1, '다시 돌아도 다시 올리지 않는다'); assert.equal(yt.thumbs.length, 0, '처리 중이면 썸네일을 기다린다');
+  yt.videos.get('vid00000001').processingDetails.processingStatus = 'succeeded'; env.context.syncPublishing();
+  assert.deepEqual(yt.thumbs, ['vid00000001']); assert.equal(env.props.get('YOUTUBE_JOBS'), '{}');
+  const calls = sent.length; env.context.syncPublishing(); assert.equal(sent.length, calls, '기다릴 것이 없으면 시각 전에는 부르지 않는다');
+  // 시각이 지났다: 아직 비공개면(1시간 안) 기다리고, 공개되면 채운다. 다른 곳이 보류면 Cloudinary 영상도 지운다.
+  const past = Date.now() - 5 * 60e3; const video = yt.videos.get('vid00000001');
+  env.context.saveEntry_({ ...entry(), youtubeDate: kstText(past), instagramStatus: '보류', tiktokStatus: '보류' }); video.status.publishAt = new Date(past).toISOString();
+  env.context.syncPublishing(); assert.equal(entry().youtubeStatus, '예약됨'); assert.equal(entry().videoUrl, VIDEO);
+  video.status = { uploadStatus: 'processed', privacyStatus: 'public' }; video.snippet.publishedAt = '2026-12-29T22:55:03Z';
+  env.context.syncPublishing();
+  assert.deepEqual([entry().youtubeStatus, entry().youtubeDate, entry().youtubeLink, entry().videoUrl], ['업로드완료', '2026-12-30 07:55', 'https://www.youtube.com/shorts/vid00000001', '']);
+});
+test('v2.31.0 유튜브: 어디서 끊겨도 같은 영상을 두 번 올리지 않는다', () => {
+  const start = () => { const p = publishEnv(); p.call({ platforms: ['youtube'] }); p.run = () => p.env.context.syncPublishing(); return p; };
+  const once = p => { assert.deepEqual([p.entry().youtubeStatus, p.entry().youtubePostId, p.entry().publishError], ['예약됨', 'vid00000001', '']); assert.equal(p.yt.videos.size, 1); };
+  // 다 올라갔는데 답을 못 받았다 → 다음 번에 그 자리에 물어 번호만 가져온다
+  let p = start(); p.yt.fault = step => step === 'put videos' && 'lost'; p.run();
+  assert.equal(p.yt.videos.size, 1); assert.equal(p.entry().youtubePostId, 'upload'); assert.match(p.entry().publishError, /^YouTube: 유튜브에 연결하지 못했어요\. 10분 뒤에 다시 올려요\.$/);
+  p.run(); p.yt.fault = () => null; p.run(); once(p); assert.equal(p.yt.sessions.size, 1); assert.deepEqual(p.yt.puts.slice(1), ['bytes */1000']);
+  // 다 올라갔는데 운영대장에 적기 전에 실행이 끊겼다
+  p = start(); const write = p.env.context.writeEntry_; p.env.context.writeEntry_ = () => { throw new Error('Exceeded maximum execution time'); }; p.run(); p.env.context.writeEntry_ = write;
+  assert.equal(p.yt.videos.size, 1); assert.equal(p.entry().youtubePostId, 'upload'); p.run(); once(p); assert.equal(p.yt.sessions.size, 1);
+  // 뜻밖의 오류여도 자리를 버리지 않는다
+  p = start(); p.yt.fault = step => step === 'put videos' && {}; p.run(); assert.match(p.entry().publishError, /유튜브에 올리는 중 오류가 났어요\. 10분 뒤에 다시 올려요/); p.yt.fault = () => null; p.run(); once(p); assert.equal(p.yt.sessions.size, 1);
+  // 그 사이 제목을 비워도 먼저 물어본다
+  p = start(); p.yt.fault = step => step === 'put videos' && 'lost'; p.run(); p.yt.fault = () => null; p.env.context.saveEntry_({ ...p.entry(), youtube: '' }); p.run(); once(p); assert.equal(p.yt.sessions.size, 1);
+  // 반쯤 올라가다 끊겼다 → 같은 자리에 나머지만
+  p = start(); p.yt.take = 600; p.yt.fault = step => step === 'put videos' && 'lost'; p.run(); assert.equal(p.yt.videos.size, 0);
+  p.yt.take = Infinity; p.yt.fault = () => null; p.run(); once(p); assert.equal(p.yt.sessions.size, 1); assert.deepEqual(p.yt.puts, ['bytes 0-999/1000', 'bytes */1000', 'bytes 600-999/1000']);
+  // 유튜브가 조각만 받았다고(308) 바로 답하면 이어서 끝낸다
+  p = start(); p.yt.take = 600; p.run(); once(p); assert.deepEqual(p.yt.puts, ['bytes 0-999/1000', 'bytes 600-999/1000']);
+  // 반쯤 올라간 뒤 제목을 고쳤다 → 그 자리는 버리고(영상이 안 된다) 새 글로 하나만
+  p = start(); p.yt.take = 600; p.yt.fault = step => step === 'put videos' && 'lost'; p.run(); p.yt.take = Infinity; p.yt.fault = () => null;
+  p.env.context.saveEntry_({ ...p.entry(), youtube: '제목: 고친 제목\n\n본문' }); p.run(); once(p); assert.equal(p.yt.videos.get('vid00000001').snippet.title, '고친 제목');
+  // 자리가 없어졌다(404): 올라갔는지 알 수 없으니 다시 올리지 않고 사람에게 묻는다
+  p = start(); p.yt.fault = step => step === 'put videos' && 'lost'; p.run(); p.yt.fault = () => null; p.yt.sessions.clear(); p.run();
+  assert.equal(p.entry().youtubeStatus, '오류'); assert.match(p.entry().publishError, /유튜브 스튜디오에 이 영상이 없을 때만 다시 게시해 주세요/); assert.equal(p.yt.sessions.size, 0); p.run(); assert.equal(p.yt.sessions.size, 0);
+  // 자리를 적어 둔 속성을 못 읽으면 그 실행은 아무것도 하지 않는다
+  p = start(); p.yt.fault = step => step === 'put videos' && 'lost'; p.run(); p.yt.fault = () => null; const jobs = p.env.props.get('YOUTUBE_JOBS'); p.env.props.set('YOUTUBE_JOBS', '{broken'); p.run();
+  assert.equal(p.yt.sessions.size, 1); assert.equal(p.entry().youtubePostId, 'upload'); p.env.props.set('YOUTUBE_JOBS', jobs); p.run(); once(p);
+  // 기록을 손으로 지우고 다시 게시해도, 유튜브에 있으면 올리지 않는다. 스튜디오에서 지웠으면 새로 올린다
+  p = start(); p.run(); p.env.context.saveEntry_({ ...p.entry(), youtubeStatus: '미업로드', youtubeDate: '' });
+  let again = p.call({ platforms: ['youtube'] }).data.results.youtube; assert.equal(again.ok, false); assert.match(again.error, /이미 유튜브에 올라가 있어서/); p.run(); once(p);
+  p.yt.videos.clear(); p.env.context.saveEntry_({ ...p.entry(), youtubeStatus: '미업로드', youtubeDate: '' }); again = p.call({ platforms: ['youtube'] }).data.results.youtube; assert.equal(again.ok, true); assert.equal(p.entry().youtubePostId, 'upload');
+});
+test('v2.31.0 유튜브: 다른 채널·손으로 고른 예약됨·6시간 지난 것은 올리지 않고, 잠깐의 오류는 10분 뒤에 다시 하며, 글이 안 맞으면 게시에서 막는다', () => {
+  const start = () => { const p = publishEnv(); p.call({ platforms: ['youtube'] }); p.run = () => p.env.context.syncPublishing(); return p; };
+  let p = start(); p.yt.channel = { id: 'UCF0h5zdcpsJAx7m4wITKscA', snippet: { title: '말랑이 스토리' } }; p.run();
+  assert.equal(p.yt.sessions.size, 0); assert.equal(p.entry().youtubeStatus, '오류'); assert.match(p.entry().publishError, /HikaryVibe가 아니에요 \(말랑이 스토리\)/);
+  p = publishEnv(); p.env.context.saveEntry_({ ...p.entry(), youtubeStatus: '예약됨', youtubeDate: kstText(Date.now() + 36e5) }); p.env.context.syncPublishing();
+  assert.equal(p.sent.length, 0, '✎에서 손으로 「예약됨」만 고른 줄은 올리지 않는다');
+  p = start(); p.yt.fault = (step, refuse) => step === 'post videos' && refuse(403, 'quotaExceeded', 'The request cannot be completed because you have exceeded your <a href="/x">quota</a>.'); p.run();
+  assert.deepEqual([p.entry().youtubeStatus, p.entry().youtubePostId], ['예약됨', 'upload']); assert.match(p.entry().publishError, /exceeded your quota\. 10분 뒤에 다시 올려요\.$/);
+  p.yt.fault = () => null; p.run(); assert.equal(p.entry().youtubePostId, 'vid00000001'); assert.equal(p.entry().publishError, '');
+  p = start(); p.yt.fault = (step, refuse) => step === 'get channels' && refuse(403, 'insufficientPermissions', 'Request had insufficient authentication scopes.'); p.run(); assert.match(p.entry().publishError, /youtubeCheck를 실행해/);
+  p = start(); p.yt.fault = (step, refuse) => step === 'post videos' && refuse(400, 'invalidTitle', 'bad title'); p.run(); assert.equal(p.entry().youtubeStatus, '오류'); p.run(); assert.equal(p.yt.sessions.size, 0);
+  p = start(); p.env.context.saveEntry_({ ...p.entry(), youtubeDate: kstText(Date.now() - 7 * 36e5) }); p.run(); assert.equal(p.yt.sessions.size, 0); assert.match(p.entry().publishError, /6시간 넘게 지나 올리지 않았어요/);
+  p = start(); p.env.context.saveEntry_({ ...p.entry(), youtubeDate: '' }); p.run(); assert.equal(p.yt.sessions.size, 0, '시각을 지운 줄이 바로 공개되면 안 된다'); assert.equal(p.entry().youtubeStatus, '오류');
+  // 시각이 막 지난 것(트리거가 10분마다 돈다)은 바로 공개로 올린다. 첫 줄이 막혀도 다음 상품은 올라간다
+  p = start(); p.env.context.saveEntry_({ ...p.entry(), youtubeDate: kstText(Date.now() - 4 * 60e3) }); p.run(); assert.deepEqual(p.yt.sessions.get('s1').body.status, { privacyStatus: 'public', selfDeclaredMadeForKids: false });
+  p = start(); const other = p.env.context.saveEntry_({ ...sample(), category: '생활', youtube: '제목: 다음 상품', videoUrl: VIDEO, youtubeStatus: '예약됨', youtubeDate: kstText(Date.now() + 864e5), youtubePostId: 'upload' });
+  let first = true; p.yt.fault = (step, refuse) => step === 'post videos' && first && !(first = false) && refuse(500, 'backendError', 'oops'); p.run();
+  const row = p.env.context.readEntries_().find(e => e.id === other.id); assert.equal(row.youtubePostId, 'vid00000001'); assert.deepEqual([p.yt.sessions.get('s1').body.snippet.categoryId, p.yt.sessions.get('s1').body.snippet.description], ['22', '다음 상품']);
+  for (const [text, why] of [['본문만', /제목이 없어요/], ['제목: ' + '가'.repeat(101), /100자/], ['제목: 좋은 <것>', /< >/], ['제목: ㄱ\n\n' + '가'.repeat(5001), /5,000자/]]) {
+    p = publishEnv(); p.env.context.saveEntry_({ ...p.entry(), youtube: text }); assert.match(p.call({ platforms: ['youtube'] }).data.results.youtube.error, why); assert.equal(p.entry().youtubeStatus, '오류');
   }
-  // 뒤 예약과 24시간+2분 넘게 떨어져 있으면 그대로 건다
-  s = slotEnv([yt('예약됨', 1, '07:58')]); r = s.go(at(0, '07:55')); assert.deepEqual([r.youtube.ok, r.youtube.note], [true, undefined]);
+  p = publishEnv(); assert.match(p.call({ platforms: ['youtube'], dueAt: new Date(Date.now() + 5 * 60e3).toISOString() }).data.results.youtube.note, /몇 분 늦게/);
+});
+test('v2.31.0 유튜브 결과: 거절·처리 실패·삭제·비공개로 남음은 오류와 이유, 스튜디오에서 옮긴 시각은 따라가고, 확인을 못 하면 다시 한다', () => {
+  const at = status => {
+    const p = publishEnv(); p.env.context.saveEntry_({ ...p.entry(), youtubeStatus: '예약됨', youtubeDate: kstText(Date.now() - 2 * 36e5), youtubePostId: 'vid00000009' });
+    if (status) p.yt.videos.set('vid00000009', { status, snippet: {} }); p.env.context.syncPublishing(); return p;
+  };
+  for (const [status, why] of [[{ uploadStatus: 'rejected', rejectionReason: 'duplicate' }, /거절했어요 \(duplicate\)/], [{ uploadStatus: 'failed', failureReason: 'codec' }, /처리하지 못했어요 \(codec\)/], [null, /영상을 찾지 못했어요/],
+    [{ uploadStatus: 'processed', privacyStatus: 'private' }, /아직 비공개예요/], [{ uploadStatus: 'processed', privacyStatus: 'private', publishAt: new Date(Date.now() - 2 * 36e5).toISOString() }, /아직 비공개예요/]]) {
+    const p = at(status); assert.equal(p.entry().youtubeStatus, '오류'); assert.match(p.entry().publishError, why); assert.equal(p.entry().videoUrl, VIDEO);
+  }
+  const moved = new Date(Date.now() + 864e5); assert.deepEqual([at({ uploadStatus: 'processed', privacyStatus: 'private', publishAt: moved.toISOString() })].map(p => [p.entry().youtubeStatus, p.entry().youtubeDate])[0], ['예약됨', kstText(moved)]);
+  const p = publishEnv(); p.env.context.saveEntry_({ ...p.entry(), youtubeStatus: '예약됨', youtubeDate: kstText(Date.now() - 36e5), youtubePostId: 'vid00000009' }); p.yt.fault = (step, refuse) => refuse(503, 'backendError', 'try later');
+  p.env.context.syncPublishing(); assert.equal(p.entry().youtubeStatus, '예약됨'); assert.match(p.entry().publishError, /try later\. 10분 뒤에 다시 확인해요/);
+});
+test('v2.31.0 유튜브 썸네일: 못 넣어도 예약은 살리고 이유를 남기며, 잠깐의 오류는 다시 한다', () => {
+  const start = fault => { const p = publishEnv(); p.env.context.saveEntry_({ ...p.entry(), coverUrl: COVER }); p.call({ platforms: ['youtube'] }); p.env.context.syncPublishing(); p.yt.videos.get('vid00000001').processingDetails.processingStatus = 'succeeded'; p.yt.fault = fault; p.env.context.syncPublishing(); return p; };
+  let p = start((step, refuse) => step === 'post thumbnails/set' && refuse(403, 'forbidden', "The authenticated user doesn't have permissions to upload and set custom video thumbnails."));
+  assert.equal(p.entry().youtubeStatus, '예약됨'); assert.match(p.entry().publishError, /^YouTube: 썸네일을 못 넣었어요 \(예약은 그대로예요\) — /); assert.equal(p.env.props.get('YOUTUBE_JOBS'), '{}', '다시 하지 않는다');
+  p.env.context.saveEntry_({ ...p.entry(), youtubeDate: kstText(Date.now() - 60e3) }); p.yt.videos.get('vid00000001').status = { privacyStatus: 'public' }; p.yt.fault = () => null; p.env.context.syncPublishing();
+  assert.equal(p.entry().youtubeStatus, '업로드완료'); assert.match(p.entry().publishError, /썸네일을 못 넣었어요/, '공개된 뒤에도 이유는 남는다');
+  p = start((step, refuse) => step === 'post thumbnails/set' && refuse(500, 'backendError', 'oops')); assert.equal(p.entry().publishError, ''); p.yt.fault = () => null; p.env.context.syncPublishing(); assert.deepEqual(p.yt.thumbs, ['vid00000001']);
+});
+test('v2.31.0 유튜브 지표는 게시물 링크로 유튜브에 묻고(손으로 올린 것도), 실패해도 Buffer 쪽 숫자는 남긴다', () => {
+  const { env, posts, entry, yt } = publishEnv(); const when = kstText(Date.now() - 864e5); env.context.METRICS_HOUR = 0;
+  env.context.saveEntry_({ ...entry(), youtubeStatus: '업로드완료', youtubeDate: when, youtubeLink: 'https://www.youtube.com/shorts/vid00000009', instagramStatus: '업로드완료', instagramDate: when, instagramPostId: 'ig-old' });
+  posts.set('ig-old', { status: 'sent', sentAt: new Date(Date.now() - 864e5).toISOString(), metricsUpdatedAt: new Date().toISOString(), metrics: [{ type: 'views', value: 50 }] });
+  yt.videos.set('vid00000009', { statistics: { viewCount: '1234', commentCount: '2' } }); env.context.syncPublishing();
+  let metrics = JSON.parse(entry().metrics); assert.deepEqual([metrics.youtube, metrics.instagram], [{ views: 1234, comments: 2 }, { views: 50 }], '숨긴 좋아요는 비운다'); assert.match(metrics.at.youtube, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/); assert.equal(env.props.has('METRICS_ERROR'), false);
+  env.props.delete('METRICS_DAY'); posts.get('ig-old').metrics[0].value = 60; yt.fault = (step, refuse) => refuse(403, 'quotaExceeded', 'quota'); env.context.syncPublishing();
+  metrics = JSON.parse(entry().metrics); assert.deepEqual([metrics.youtube.views, metrics.instagram.views], [1234, 60]); assert.deepEqual([JSON.parse(env.props.get('METRICS_ERROR')).missed, JSON.parse(env.props.get('METRICS_ERROR')).total], [1, 2]); assert.ok(env.props.get('METRICS_DAY'));
+});
+test('v2.31.0 moveYoutube는 Buffer에서 지운 303~308만 07:55로 옮기고 두 번 돌려도 그대로이며, youtubeCheck는 허용을 청하고 채널을 확인한다', () => {
+  const { env, posts, sent, yt } = publishEnv(); const day = n => kstText(Date.now() + n * 864e5).slice(0, 10); let said = ''; env.context.console.info = text => { said = text; };
+  env.context.MOVE_YOUTUBE = Object.fromEntries([303, 304, 305, 306, 307, 308].map((no, i) => [no, day(i + 1)]));
+  const id = no => `6930a1b2c3d4e5f607182${no}`; const add = (no, extra) => env.context.saveEntry_({ ...sample(), inpockNo: String(no), youtube: '제목: 상품 ' + no, videoUrl: VIDEO, youtubeStatus: '예약됨', youtubeDate: day(9) + ' 08:13', youtubePostId: id(no), ...extra });
+  add(303); add(304, { youtubeStatus: '오류', publishError: 'YouTube: Buffer에서 예약을 찾지 못했어요.\nTikTok: 남는 줄' }); add(305, { youtubeStatus: '업로드완료', youtubeLink: 'https://www.youtube.com/shorts/vid00000005' }); add(306); add(307, { videoUrl: '' }); add(309);
+  posts.set(id(306), { status: 'scheduled' });
+  const row = no => env.context.readEntries_().find(e => e.inpockNo === String(no)); const state = () => [303, 304, 305, 306, 307, 309].map(no => [row(no).youtubePostId, row(no).youtubeDate]);
+  const log = env.context.moveYoutube(); assert.equal(log.length, 5); assert.equal(said, log.join('\n'));
+  assert.deepEqual([row(303).youtubePostId, row(303).youtubeStatus, row(303).youtubeDate], ['upload', '예약됨', day(1) + ' 07:55']);
+  assert.deepEqual([row(304).youtubePostId, row(304).youtubeStatus, row(304).publishError], ['upload', '예약됨', 'TikTok: 남는 줄']);
+  assert.deepEqual([row(305).youtubeStatus, row(306).youtubePostId, row(307).youtubePostId, row(309).youtubePostId], ['업로드완료', id(306), id(307), id(309)]);
+  const before = state(); assert.ok(env.context.moveYoutube().every(line => /건너뜀/.test(line))); assert.deepEqual(state(), before);
+  env.context.syncPublishing(); assert.equal(yt.videos.size, 2); const moved = state(); assert.ok(env.context.moveYoutube().every(line => /건너뜀/.test(line))); env.context.syncPublishing(); assert.equal(yt.videos.size, 2, '올라간 뒤 또 돌려도 두 번 올라가지 않는다'); assert.deepEqual(state(), moved);
+  const writes = env.writes(); env.cache.set('BUFFER_LIMITED', '2026-12-29 10:00'); assert.throws(() => env.context.moveYoutube(), /Buffer/); assert.equal(env.writes(), writes, 'Buffer에 물을 수 없으면 아무것도 바꾸지 않는다');
+  const asked = []; env.context.ScriptApp.requireScopes = (mode, scopes) => asked.push(mode, ...scopes); const uploads = yt.sessions.size;
+  assert.equal(env.context.youtubeCheck(), 'HikaryVibe'); assert.deepEqual(asked, ['FULL', 'https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly']); assert.match(said, /^✅ .*HikaryVibe/);
+  yt.channel = null; assert.throws(() => env.context.youtubeCheck(), /채널 없음/); assert.equal(yt.sessions.size, uploads); assert.ok(sent.every(item => !/owner-token/.test(item.url)));
+  const manifest = JSON.parse(readFileSync(new URL('../backend/appsscript.json', import.meta.url), 'utf8')); for (const scope of asked.slice(1, 3)) assert.ok(manifest.oauthScopes.includes(scope));
 });
 
 // v2.7.0 login (Auth.js)
@@ -514,56 +643,57 @@ test('v2.10.0 인스타 형식은 릴스·캐러셀만 받고, 등록 도구가 
 });
 test('v2.14.0 결과 받기는 예약 시각이 지난 곳만 한 번에 묻고, 한도에 걸리면 한 시간 쉬며 status로 알린다', () => {
   const { env, sent, posts, call, entry, due } = publishEnv();
-  call({ platforms: ['youtube', 'instagram', 'tiktok'] });
+  call({ platforms: ['instagram', 'tiktok'] });
   const asks = list => list.filter(item => item.url === 'https://api.buffer.com' && JSON.parse(item.options.payload).query.includes('post(input')).length;
   const start = asks(sent);
   env.context.syncPublishing(); assert.equal(asks(sent), start, '아직 올라갈 시각이 아니면 Buffer에 묻지 않는다');
-  due(); for (const id of ['post1', 'post2', 'post3']) posts.set(id, { status: 'sent', sentAt: '2026-11-12T00:00:00.000Z', externalLink: 'https://example.com/' + id });
-  env.context.syncPublishing(); assert.equal(asks(sent), start + 1, '세 곳을 한 번에 묻는다');
-  assert.deepEqual(['youtube', 'instagram', 'tiktok'].map(p => entry()[p + 'Status']), ['업로드완료', '업로드완료', '업로드완료']);
+  due(); for (const id of ['post1', 'post2']) posts.set(id, { status: 'sent', sentAt: '2026-11-12T00:00:00.000Z', externalLink: 'https://example.com/' + id });
+  env.context.syncPublishing(); assert.equal(asks(sent), start + 1, '두 곳을 한 번에 묻는다');
+  assert.deepEqual(['instagram', 'tiktok'].map(p => entry()[p + 'Status']), ['업로드완료', '업로드완료']);
   // Buffer says too many: the record stays, the server rests an hour (no calls), 「status」 says since when, 「게시」 says why.
-  const other = publishEnv(); other.call({ platforms: ['youtube'] }); other.due(); other.limit.on = true;
+  const other = publishEnv(); other.call({ platforms: ['instagram'] }); other.due(); other.limit.on = true;
   const before = other.sent.length;
-  other.env.context.syncPublishing(); assert.equal(other.sent.length, before + 1); assert.equal(other.entry().youtubeStatus, '예약됨');
+  other.env.context.syncPublishing(); assert.equal(other.sent.length, before + 1); assert.equal(other.entry().instagramStatus, '예약됨');
   const status = JSON.parse(other.env.context.doPost({ postData: { contents: JSON.stringify({ action: 'status' }) } }).text).data;
   assert.match(status.publishing.limitedAt, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   other.env.context.syncPublishing(); assert.equal(other.sent.length, before + 1, '쉬는 동안은 부르지 않는다');
   assert.match(other.call({ platforms: ['tiktok'] }).data.results.tiktok.error, /한도/); assert.equal(other.sent.length, before + 1);
   other.env.cache.delete('BUFFER_LIMITED'); other.limit.on = false;
   other.posts.set('post1', { status: 'sent', sentAt: '2026-11-12T00:00:00.000Z', externalLink: 'https://example.com/a' });
-  other.env.context.syncPublishing(); assert.equal(other.entry().youtubeStatus, '업로드완료', '한 시간 뒤 첫 결과 받기가 따라잡는다');
+  other.env.context.syncPublishing(); assert.equal(other.entry().instagramStatus, '업로드완료', '한 시간 뒤 첫 결과 받기가 따라잡는다');
   // A batch where one post was deleted in Buffer: that place is 오류, the rest still land.
-  const third = publishEnv(); third.call({ platforms: ['youtube', 'tiktok'] }); third.due();
+  const third = publishEnv(); third.call({ platforms: ['instagram', 'tiktok'] }); third.due();
   third.posts.delete('post1'); third.posts.set('post2', { status: 'sent', sentAt: '2026-11-12T00:00:00.000Z', externalLink: 'https://example.com/b' });
   third.env.context.syncPublishing();
-  assert.deepEqual([third.entry().youtubeStatus, third.entry().tiktokStatus], ['오류', '업로드완료']);
+  assert.deepEqual([third.entry().instagramStatus, third.entry().tiktokStatus], ['오류', '업로드완료']);
 });
 test('v2.15.0 지표는 하루 한 번(18시 뒤) 올라간 곳을 한 번에 읽어 남기고, 올린 직후의 0은 건너뛰며, 남은 횟수와 Retry-After를 따른다', () => {
   const { env, sent, posts, call, entry, due, limit } = publishEnv();
   // Buffer's RateLimit headers on every answer, Retry-After on 「too many」 (header names as Buffer spells them).
   const fetch = env.context.UrlFetchApp.fetch;
   env.context.UrlFetchApp.fetch = (url, options) => ({ ...fetch(url, options), getAllHeaders: () => ({ RateLimit: '"15m"; r=149; t=900, "24h"; r=590; t=80431', 'RateLimit-Policy': '"15m"; q=150; w=900; pk=:abc=:, "24h"; q=600; w=86400', ...(limit.on && { 'Retry-After': '120' }) }) });
-  call({ platforms: ['youtube', 'instagram', 'tiktok'] }); due();
+  call({ platforms: ['instagram', 'tiktok'] }); due();
   const sentAt = new Date(Date.now() - 864e5), later = new Date(sentAt.getTime() + 6 * 3600e3);
   const up = (id, extra) => posts.set(id, { status: 'sent', sentAt: sentAt.toISOString(), externalLink: 'https://example.com/' + id, ...extra });
   up('post1', { metricsUpdatedAt: later.toISOString(), metrics: [{ type: 'views', value: 284 }, { type: 'reactions', value: 1 }, { type: 'engagementRate', value: 0.35 }] });
   up('post2', { metricsUpdatedAt: new Date(sentAt.getTime() + 120e3).toISOString(), metrics: [{ type: 'views', value: 0 }] }); // read right after posting
-  up('post3', { metricsUpdatedAt: later.toISOString(), metrics: [] });
   const reads = () => sent.filter(item => item.url === 'https://api.buffer.com' && JSON.parse(item.options.payload).query.includes('metricsUpdatedAt')).length;
   env.context.syncPublishing();
-  assert.equal(entry().youtubeStatus, '업로드완료'); assert.equal(reads(), 0, '18시 전에는 지표를 읽지 않는다');
+  assert.equal(entry().instagramStatus, '업로드완료'); assert.equal(reads(), 0, '18시 전에는 지표를 읽지 않는다');
   env.context.METRICS_HOUR = 0; env.context.syncPublishing();
-  assert.equal(reads(), 1, '세 곳을 한 번에 읽는다');
+  assert.equal(reads(), 1, '두 곳을 한 번에 읽는다');
   const metrics = JSON.parse(entry().metrics);
-  assert.deepEqual(metrics.youtube, { views: 284, reactions: 1 }, '쓰는 지표만 남긴다');
-  assert.equal(metrics.at.youtube, later.toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16));
-  assert.ok(!('instagram' in metrics) && !('tiktok' in metrics), '올린 직후의 0과 빈 지표는 남기지 않는다');
+  assert.deepEqual(metrics.instagram, { views: 284, reactions: 1 }, '쓰는 지표만 남긴다');
+  assert.equal(metrics.at.instagram, later.toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16));
+  assert.ok(!('tiktok' in metrics), '올린 직후의 0은 남기지 않는다');
   env.context.syncPublishing(); assert.equal(reads(), 1, '같은 날에는 다시 읽지 않는다');
+  env.props.delete('METRICS_DAY'); up('post2', { metricsUpdatedAt: later.toISOString(), metrics: [] }); env.context.syncPublishing();
+  assert.ok(!('tiktok' in JSON.parse(entry().metrics)), '빈 지표도 남기지 않는다');
   const status = () => JSON.parse(env.context.doPost({ postData: { contents: JSON.stringify({ action: 'status' }) } }).text).data.publishing;
   assert.deepEqual(status().quota.windows, [{ name: '15m', r: 149, q: 150, t: 900 }, { name: '24h', r: 590, q: 600, t: 80431 }]);
   // The register tool saves without the column: the numbers stay. Anything but JSON is refused.
   env.context.saveEntry_({ ...entry(), metrics: undefined, notes: '도구가 다시 저장' });
-  assert.equal(JSON.parse(entry().metrics).youtube.views, 284);
+  assert.equal(JSON.parse(entry().metrics).instagram.views, 284);
   assert.throws(() => env.context.saveEntry_({ ...entry(), metrics: '조회 1000' }), /지표/);
   // 「too many」: rest as long as Retry-After (2 minutes here), and the day is not marked, so the next run reads again.
   env.props.delete('METRICS_DAY'); limit.on = true; env.context.syncPublishing();
@@ -573,12 +703,12 @@ test('v2.15.0 지표는 하루 한 번(18시 뒤) 올라간 곳을 한 번에 �
 });
 test('v2.24.0 지표는 20곳씩 나눠 묻고, 한 덩어리가 거절돼도 나머지는 남기며, 실패를 status에 남긴다', () => {
   const { env, posts } = publishEnv();
-  // 14 products posted two days ago, three places each = 42 places to read.
+  // 21 products posted two days ago, two Buffer places each = 42 places to read.
   const sentAt = new Date(Date.now() - 2 * 864e5), later = new Date(sentAt.getTime() + 6 * 3600e3);
   const when = sentAt.toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16);
-  const places = ['youtube', 'instagram', 'tiktok'];
-  const views = add => { for (let i = 0; i < 14; i++) places.forEach((p, k) => posts.set(`m${i}${p[0]}`, { status: 'sent', sentAt: sentAt.toISOString(), metricsUpdatedAt: later.toISOString(), metrics: [{ type: 'views', value: add + i * 3 + k }] })); };
-  for (let i = 0; i < 14; i++) env.context.saveEntry_({ ...sample(), productName: '상품 ' + i, ...Object.fromEntries(places.flatMap(p => [[p + 'Status', '업로드완료'], [p + 'Date', when], [p + 'PostId', `m${i}${p[0]}`]])) });
+  const places = ['instagram', 'tiktok'];
+  const views = add => { for (let i = 0; i < 21; i++) places.forEach((p, k) => posts.set(`m${i}${p[0]}`, { status: 'sent', sentAt: sentAt.toISOString(), metricsUpdatedAt: later.toISOString(), metrics: [{ type: 'views', value: add + i * 3 + k }] })); };
+  for (let i = 0; i < 21; i++) env.context.saveEntry_({ ...sample(), productName: '상품 ' + i, ...Object.fromEntries(places.flatMap(p => [[p + 'Status', '업로드완료'], [p + 'Date', when], [p + 'PostId', `m${i}${p[0]}`]])) });
   views(100);
   // Buffer as from 2026-11-21: a query with more than 30 aliases is refused as a whole (HTTP 200, errors, no data).
   const fetch = env.context.UrlFetchApp.fetch; const sizes = []; let refuse = () => false;
@@ -590,13 +720,13 @@ test('v2.24.0 지표는 20곳씩 나눠 묻고, 한 덩어리가 거절돼도 �
     return aliases > 30 ? refused() : fetch(url, options);
   };
   const status = () => JSON.parse(env.context.doPost({ postData: { contents: JSON.stringify({ action: 'status' }) } }).text).data.publishing;
-  const viewsOf = i => JSON.parse(env.context.readEntries_().find(e => e.productName === '상품 ' + i).metrics || '{}').youtube?.views;
+  const viewsOf = i => JSON.parse(env.context.readEntries_().find(e => e.productName === '상품 ' + i).metrics || '{}').instagram?.views;
   env.context.METRICS_HOUR = 0; env.context.syncPublishing();
   assert.deepEqual(sizes, [20, 20, 2], '20곳씩 나눠 묻는다');
   assert.deepEqual([viewsOf(0), viewsOf(13)], [100, 139]);
   assert.equal(status().metricsError, null); assert.ok(status().metricsDay);
   // Next day the first batch is refused: the other 22 places still land, the refusal is in status, the day is marked (no retry today).
-  env.props.delete('METRICS_DAY'); sizes.length = 0; views(1000); refuse = query => query.includes('"m0y"') && refused;
+  env.props.delete('METRICS_DAY'); sizes.length = 0; views(1000); refuse = query => query.includes('"m0i"') && refused;
   env.context.syncPublishing();
   assert.deepEqual([viewsOf(0), viewsOf(13)], [100, 1039], '거절된 덩어리는 그대로, 나머지는 새 숫자');
   const failed = status().metricsError;
@@ -604,7 +734,7 @@ test('v2.24.0 지표는 20곳씩 나눠 묻고, 한 덩어리가 거절돼도 �
   assert.ok(status().metricsDay, 'Buffer가 질문 자체를 거절하면 오늘은 다시 묻지 않는다');
   env.context.syncPublishing(); assert.equal(sizes.length, 3, '같은 날 다시 부르지 않는다');
   // A network failure is not Buffer's answer: the day stays open and a later run reads again; a full read clears the error.
-  env.props.delete('METRICS_DAY'); refuse = query => query.includes('"m0y"') && (() => { throw new Error('timeout'); });
+  env.props.delete('METRICS_DAY'); refuse = query => query.includes('"m0i"') && (() => { throw new Error('timeout'); });
   env.context.syncPublishing();
   assert.match(status().metricsError.message, /연결하지 못했어요/); assert.equal(env.props.get('METRICS_DAY'), undefined);
   refuse = () => false; env.context.syncPublishing();
@@ -648,9 +778,9 @@ test('v2.10.0 캐러셀 상품은 릴스로 예약하지 않고, 게시에서 �
   assert.match(call({ platforms: ['youtube'], instagramType: '스토리' }).error, /릴스나 캐러셀|형식을 바꿀 수 없어요/);
   // A carousel product: YouTube and TikTok up → the video goes, though the reel place stays 미업로드.
   const two = publishEnv(); two.env.context.saveEntry_({ ...two.entry(), instagramType: '캐러셀' });
-  assert.equal(two.call({ platforms: ['youtube', 'tiktok'] }).ok, true);
-  two.posts.set('post1', { status: 'sent', sentAt: '2026-11-12T09:00:00.000Z', externalLink: 'https://www.youtube.com/watch?v=a' });
-  two.posts.set('post2', { status: 'sent', sentAt: '2026-11-12T09:00:00.000Z', externalLink: 'https://www.tiktok.com/@a/video/1' });
+  two.env.context.saveEntry_({ ...two.entry(), youtubeStatus: '업로드완료', youtubeDate: '2026-11-12 18:00', youtubeLink: 'https://www.youtube.com/shorts/vid00000001' });
+  assert.equal(two.call({ platforms: ['tiktok'] }).ok, true);
+  two.posts.set('post1', { status: 'sent', sentAt: '2026-11-12T09:00:00.000Z', externalLink: 'https://www.tiktok.com/@a/video/1' });
   two.due(); two.env.context.syncPublishing();
   assert.deepEqual([two.entry().instagramStatus, two.entry().videoUrl], ['미업로드', '']);
   assert.ok(two.sent.some(item => item.url.endsWith('/video/destroy')));

@@ -153,7 +153,7 @@ test('v3.9.0 초안 영상은 가로 540으로 줄이고 소리를 남긴다',()
   fs.rmSync(dir,{recursive:true,force:true});
 });
 
-test('v3.17.4 video는 cover.png를 맨 앞 0.3초에 붙인 motion-cover.mp4를 올린다 — 원래 화면은 그대로, 두 번 돌려도 한 번만, 커버가 없으면 멈춘다',{skip:!ffmpeg&&'ffmpeg가 필요해요'},async()=>{
+test('v3.18.0 video는 cover.png를 맨 앞 0.3초에 붙인 motion-cover.mp4를 올린다 — 원래 화면은 그대로, 두 번 돌려도 한 번만, 커버가 없으면 멈춘다',{skip:!ffmpeg&&'ffmpeg가 필요해요'},async()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hikary-video-test-'));const at=name=>path.join(dir,name),entry=at('entry.json');
   const run=(tool,...args)=>execFileSync(tool,['-v','error',...args],{encoding:'utf8'});
   // As record.mjs makes it: JPEG frames → libx264 crf 18, sound aac.
@@ -221,7 +221,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.17\.4"><\/script><script src="js\/app\.js\?v=3\.17\.4">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.18\.0"><\/script><script src="js\/app\.js\?v=3\.18\.0">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.

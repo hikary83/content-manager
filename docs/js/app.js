@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  // v3.17.3 (2026-12-18, server 2.30.0): 「할 일」 says when a day's YouTube is left for a hand upload (Buffer's one-a-day limit), and 「게시」 says when YouTube was pushed a few minutes.
+  // v3.18.0 (2026-12-29, server 2.31.0): YouTube goes up through our own server, not Buffer — v3.17.3's hand-upload days and pushed minutes are gone. 「할 일」 and ✎ say when an upload is being tried again, ✎ when a thumbnail could not go in.
   // v3.17.2 (2026-12-15): a product line in a month cell opens its ✎ window (롱폼 its EP page); the rest of the cell still picks the day.
   // v3.17.1 (2026-12-15): 스레드 card news beside the cover (‹ › and 1/6) and a big view with swipe · ← → · Esc, also from the SNS-tab cards.
   // v3.17.0 (server 2.29.0, 2026-12-15): 스레드 — card news + first reply (파트너스 링크 + 고지) through the server's Threads API. A place for
@@ -38,7 +38,7 @@
   };
   const TEMPLATES = window.HIKARY_TEMPLATES || [];
   const svgMark = key => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${GLYPH[key]}</svg>`;
-  // v2.8.0 「게시」 (server 2.6.0): the video places go through Buffer; the carousel stays manual.
+  // v2.8.0 「게시」 (server 2.6.0): the video places go through Buffer (YouTube through our own server since v3.18.0); the carousel stays manual.
   // ERROR_LABELS are the line prefixes the server writes into 「게시 오류」 (backend/Publish.js PUBLISH_LABELS).
   const PUBLISH = PLATFORMS.filter(([key]) => key !== 'carousel');
   // v3.10.0 (server 2.22.0) 「설정」: the owner's settings from the ledger tab 「설정」, read with status — the request window's templates,
@@ -423,7 +423,7 @@
     card.append(element('span', 't', `${event.time || '—'} · ${STATE_WORD[event.state]}${late ? ' · 지남' : ''}`), top, marks); return card;
   }
   function renderSlots() { // Buffer free plan: 10 waiting posts per channel — show the fullest one, in the calendar and (v3.16.1) the list bar
-    const used = Math.max(0, ...PUBLISH.map(([key]) => rows.filter(row => row[key + 'Status'] === '예약됨').length));
+    const used = Math.max(0, ...['instagram', 'tiktok'].map(key => rows.filter(row => row[key + 'Status'] === '예약됨').length));
     for (const id of ['calSlots', 'listSlots']) {
       const meter = element('span', 'meter'); const fill = element('i'); fill.style.width = `${Math.min(used, 10) * 10}%`; fill.classList.toggle('low', used >= 8); meter.append(fill);
       $(id).replaceChildren(element('span', '', 'Buffer 예약 칸'), meter, element('b', '', `${used} / 10`));
@@ -647,19 +647,17 @@
     }
     if (bufferLimitedAt) add(`Buffer 호출 한도에 걸려 ${bufferLimitedAt.slice(11)}부터 결과 받기를 쉬는 중 — 올라간 기록이 늦게 채워져요`, link('Buffer ↗', 'https://publish.buffer.com', 'btn sm'));
     else if (metricsError) { // the line above already says why while Buffer rests
-      add(`Buffer 지표를 못 받았어요 (${shortDate(metricsError.at)}${metricsError.total ? ` · ${metricsError.total}곳 중 ${metricsError.missed}곳` : ''}) — 조회수가 늦게 채워져요`);
+      add(`지표를 못 받았어요 (${shortDate(metricsError.at)}${metricsError.total ? ` · ${metricsError.total}곳 중 ${metricsError.missed}곳` : ''}) — 조회수가 늦게 채워져요`);
       items.at(-1).title = metricsError.message || '';
     }
     if (cloudHigh()) add(`Cloudinary 크레딧 ${credit(cloudUsage.credits.used)} / ${credit(cloudUsage.credits.limit)} 썼어요 (${Math.round(cloudUsage.credits.percent)}%) — 콘솔에서 확인해 주세요`, link('Cloudinary ↗', 'https://console.cloudinary.com', 'btn sm')); // v3.11.0
     for (const row of rows) {
       const no = row.inpockNo ? `No.${row.inpockNo}` : row.productName;
-      for (const [key, name] of PUBLISH) if (row[key + 'Status'] === '오류') {
-        // v3.17.3 (server 2.30.0): Buffer's one-YouTube-a-day limit — the server left this day's YouTube for a hand upload.
-        const reason = errorFor(row, key); const day = (row[key + 'Date'] || '').slice(0, 10);
-        if (key === 'youtube' && reason.startsWith('직접 올려 주세요')) {
-          add(`${no} ${day === today() ? '오늘' : day === dayKey(addDays(new Date(), 1)) ? '내일' : shortDate(day)} 유튜브는 직접 올려 주세요 (Buffer 하루 한도)`, button('보기', () => openDetail(row, key)));
-          items.at(-1).title = reason;
-        } else add(`${no} ${name} 게시 오류`, button('보기', () => openDetail(row, key)));
+      for (const [key, name] of PUBLISH) {
+        const failed = row[key + 'Status'] === '오류'; const reason = errorFor(row, key);
+        // v3.18.0 (server 2.31.0): 「upload」 = 「게시」 asked, not on YouTube yet. A reason beside it means a try failed and the server goes on trying.
+        const retrying = key === 'youtube' && row.youtubeStatus === '예약됨' && row.youtubePostId === 'upload' && reason;
+        if (failed || retrying) { add(failed ? `${no} ${name} 게시 오류` : `${no} 유튜브에 아직 못 올렸어요 — 10분마다 다시 해요`, button('보기', () => openDetail(row, key))); items.at(-1).title = reason; }
       }
       const videoUp = PUBLISH.some(([key]) => row[key + 'Status'] === '업로드완료');
       if (igType(row) === '캐러셀' && videoUp && (row.carouselStatus || '미업로드') === '미업로드') add(`${no} 인스타 캐러셀 올리기`, button('기록', () => openDetail(row, 'carousel')));
@@ -826,10 +824,10 @@
       if (m) {
         for (const [type, word] of METRIC_WORDS) if (m[type] !== undefined && !(type === 'reach' && !m[type])) box.append(element('span', '', word + ' ' + num(m[type]))); // TikTok reach is always 0
         if (m.averageTimeWatched) box.append(element('span', '', '평균 ' + m.averageTimeWatched + '초 시청'));
-      } else box.append(element('span', 'dim', '지표 아직 — Buffer가 하루에 한 번쯤 가져와요'));
+      } else box.append(element('span', 'dim', '지표 아직 — 하루에 한 번 저녁에 채워져요'));
       nodes.push(box);
     }
-    const error = errorFor(row, key); if (error && (status === '오류' || key === 'threads')) nodes.push(element('div', 'place-err', error)); // 스레드 also says 「답글 아직」 · 「다시 올려요」
+    const error = errorFor(row, key); if (error && (status === '오류' || key === 'threads' || (key === 'youtube' && (status === '예약됨' || error.startsWith('썸네일'))))) nodes.push(element('div', 'place-err', error)); // 스레드 also says 「답글 아직」 · 「다시 올려요」, YouTube 「다시 올려요」 · why a thumbnail is missing
     if (openRecord === key) nodes.push(recordBox(row, key));
     return nodes;
   }
@@ -890,8 +888,9 @@
     catch { alert('복사하지 못했어요. 글을 직접 선택해 복사해주세요.'); }
   };
 
-  // ── v2.8.0 「게시」: pick a time and the places, type the publish code (never kept), and the server schedules each place in Buffer.
-  const PLACE_NOTES = { youtube: '제목·설명은 운영대장 글 그대로', instagram: '피드에도 공유 · 커버는 맨 앞 썸네일', tiktok: '커버는 맨 앞 썸네일', threads: '카드뉴스 + 첫 답글(링크) · 고른 시각부터 10분 안에 올라가요' };
+  // ── v2.8.0 「게시」: pick a time and the places, type the publish code (never kept), and the server schedules each place in Buffer
+  // (YouTube: the server uploads it within 10 minutes as private + the chosen time, v3.18.0).
+  const PLACE_NOTES = { youtube: '10분 안에 유튜브에 예약으로 올라가요 · 제목·설명은 운영대장 글 그대로', instagram: '피드에도 공유 · 커버는 맨 앞 썸네일', tiktok: '커버는 맨 앞 썸네일', threads: '카드뉴스 + 첫 답글(링크) · 고른 시각부터 10분 안에 올라가요' };
   const monthDay = date => `${date.getMonth() + 1}월 ${date.getDate()}일`;
   function countPlaces() {
     const count = $('publishPlaces').querySelectorAll('input:checked').length;
