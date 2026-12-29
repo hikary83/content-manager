@@ -318,12 +318,12 @@ function publishEnv({ fail = {} } = {}) {
       const id = 'post' + (++next); posts.set(id, { status: 'scheduled', dueAt: /dueAt: "([^"]+)"/.exec(query)[1] });
       return reply(200, { data: { createPost: { post: { id } } } });
     }
-    // One post (`post(…)`) or several under aliases (`p0: post(…) p1: post(…)`, v2.14.0). A missing one is null with an error.
+    // One post (`post(…)`) or several under aliases (`p0: post(…) p1: post(…)`, v2.14.0). One missing post empties the whole answer (seen 2026-12-29); only the first is named here, the harder case.
     const asked = [...query.matchAll(/(?:(p\d+): )?post\(input: \{ id: "([^"]+)" \}\)/g)];
     if (asked.length === 1 && !asked[0][1]) { const id = asked[0][2]; return posts.has(id) ? reply(200, { data: { post: posts.get(id) } }) : reply(200, { errors: [{ message: 'Post not found' }] }); }
     const data = {}; const errors = [];
-    for (const [, alias, id] of asked) { data[alias] = posts.get(id) ?? null; if (!posts.has(id)) errors.push({ message: 'Post not found', path: [alias] }); }
-    return reply(200, errors.length ? { data, errors } : { data });
+    for (const [, alias, id] of asked) { data[alias] = posts.get(id) ?? null; if (!posts.has(id) && !errors.length) errors.push({ message: 'Post not found', path: [alias], extensions: { code: 'NOT_FOUND' } }); }
+    return reply(200, errors.length ? { data: null, errors } : { data });
   };
   const input = { ...sample(), youtube: '제목: 여기 어디게? #여행\n\n설명 본문', instagram: '인스타 글', tiktok: '틱톡 글', videoUrl: VIDEO, videoDate: new Date(Date.now() + 9 * 3600e3 - 864e5).toISOString().slice(0, 16).replace('T', ' ') /* yesterday KST: a fixed date went past the 30-day keep */ };
   env.context.saveEntry_(input);

@@ -71,7 +71,9 @@ function buffer_(query, partial) {
   }
   if (errors.length && !(partial && body.data)) {
     var error = userError_('Buffer 요청 오류: ' + String(body.errors[0].message || '').slice(0, 200));
-    error.graphql = true; throw error;
+    error.graphql = true;
+    if (errors.every(function(item) { return item && item.extensions && item.extensions.code === 'NOT_FOUND'; })) error.missing = errors.map(function(item) { return (item.path || [])[0]; });
+    throw error;
   }
   if (code !== 200 || !body || !body.data) throw userError_('Buffer 서버가 응답하지 않았어요 (' + code + '). 잠시 후 다시 시도해주세요.');
   return body.data;
@@ -128,10 +130,18 @@ function bufferPostBatches_(ids, fields) {
   var posts = {}, failed = [];
   for (var start = 0; start < ids.length; start += BUFFER_BATCH) {
     var part = ids.slice(start, start + BUFFER_BATCH);
-    try {
-      var data = buffer_('query { ' + part.map(function(id, i) { return 'p' + i + ': post(input: { id: ' + q_(id) + ' })' + fields; }).join(' ') + ' }', true);
-      part.forEach(function(id, i) { posts[id] = data['p' + i] || null; });
-    } catch (error) { failed.push({ error: error, count: part.length }); } // after 「too many」 the next batches stop at the rest check, without a call
+    while (part.length) {
+      try {
+        var data = buffer_('query { ' + part.map(function(id, i) { return 'p' + i + ': post(input: { id: ' + q_(id) + ' })' + fields; }).join(' ') + ' }', true);
+        part.forEach(function(id, i) { posts[id] = data['p' + i] || null; });
+        break;
+      } catch (error) { // v2.31.1: one deleted post empties Buffer's whole answer (data: null, NOT_FOUND, seen 2026-12-29) — note it and ask again for the rest
+        var gone = part.filter(function(id, i) { return (error.missing || []).indexOf('p' + i) >= 0; });
+        if (!gone.length) { failed.push({ error: error, count: part.length }); break; } // after 「too many」 the next batches stop at the rest check, without a call
+        gone.forEach(function(id) { posts[id] = null; });
+        part = part.filter(function(id) { return gone.indexOf(id) < 0; });
+      }
+    }
   }
   return { posts: posts, failed: failed };
 }
