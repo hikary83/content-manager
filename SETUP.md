@@ -1,4 +1,4 @@
-# HIKARY 콘텐츠 관리 v3.18.0
+# HIKARY 콘텐츠 관리 v3.19.0
 
 2026-11-06 · GitHub Pages + Google Apps Script + Google Sheets. 콘텐츠는 Claude에서 만든다.
 
@@ -6,14 +6,57 @@
 
 - 작업 기준은 저장소 맨 위 [CLAUDE.md](CLAUDE.md)(지시서)입니다. 어느 PC에서든 Claude가 이 파일을 먼저 읽습니다.
 - `docs/`: 「기록」(업로드 관리)·「상품 찾기」 두 탭. Pages 설정은 `main` / `/docs`.
-- `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`) · `longforms` · `longform` · `sotong` · `longformDoc` · `longformSave`(v3.12.0, `backend/Longform.js` — 드라이브 읽기 전용, 「롱폼」 탭은 웹 정보 탭 · 등록 도구가 써요), 시간 트리거 `syncPublishing`(YouTube 쇼츠 올리기는 v3.18.0부터 `backend/Youtube.js`). Gemini 동작은 되돌리기 대비로 남아 있습니다.
-- `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video` — v3.17.4부터 맨 앞 0.3초에 `cover.png`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. 게시 예정일(`plan <No.> <날짜>`)은 v3.14.0. 롱폼 예약 한 줄(`longform-reserve <EP> "날짜 시각"`)은 v3.16.0. `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
+- `backend/`: Apps Script 서버. 웹이 쓰는 동작은 `status` · `list` · `save` · `delete` · `products` · `link` · `request` · `requests` · `requestUpdate` · `publish` · `studies` · `studyAdd` · `studyUpdate` · `studySync`(v3.7.0, `backend/Study.js` · v3.8.0 말머리) · `settingsUpdate`(v3.10.0, `backend/Settings.js` — 읽기는 `status`) · `longforms` · `longform` · `sotong` · `longformDoc` · `longformSave` · `longformUpload` · `longformPublish` · `longformCheck`(서버 2.32.0, `backend/LongformUpload.js`)(v3.12.0, `backend/Longform.js` — 드라이브 읽기 전용, 「롱폼」 탭은 웹 정보 탭 · 등록 도구가 써요), 시간 트리거 `syncPublishing`(YouTube 쇼츠 올리기는 v3.18.0부터 `backend/Youtube.js`). Gemini 동작은 되돌리기 대비로 남아 있습니다.
+- `tools/register.mjs`: Claude가 만든 콘텐츠를 운영대장에 등록, 「게시」할 영상(`video` — v3.17.4부터 맨 앞 0.3초에 `cover.png`)과 커버(`cover`)를 Cloudinary에 올림. 요청 줄의 초안(`draft`)·채팅 상품 요청 줄(`request-add`)은 v3.9.0. 설정의 기본값(`template-default`)·템플릿 예시 영상(`template <id> <clip.mp4>`)은 v3.10.0. 게시 예정일(`plan <No.> <날짜>`)은 v3.14.0. 롱폼 예약 한 줄(`longform-reserve <EP> "날짜 시각"`)은 v3.16.0. 서버가 말랑이 스토리에 올릴 수 있는지 보기(`longform-check`)는 서버 2.32.0. `tools/longform-upload.mjs`: 말랑이 스토리 허용(`login`)과 그 열쇠를 클립보드에 담기(`key`), PC에서 올리기 (2026-12-30). `tools/carousel/`: 캐러셀 HTML → 1080×1350 PNG.
 - `scripts/preview-mock.mjs`: 가짜 데이터로 웹 확인 (http://127.0.0.1:4175/). `scripts/preview-content.mjs`: 실제 서버로 웹 확인 (http://127.0.0.1:4173/).
 - `scripts/reel/`: 사진 4장 + `video-job.json` → ffmpeg 무자막 MP4.
 - `contents/`: 만든 파일 보관 폴더. git에서 제외합니다(저장소가 공개).
 - `app/`, `worker/`, `db/` 등은 이전 Sites/React 코드입니다. Pages 배포에는 포함하지 않습니다. 백업 태그: `legacy-chatgpt-sites-2026-08-11`.
 
 ## 최초 연결
+
+### v3.19.0 롱폼 「게시」 — 말랑이 스토리를 서버가 올리기 (2026-12-30, 서버 2.32.0)
+
+- HIKARY님 승인: "피시가 꺼져있을 때 못올리는게 큰데..;; 서버를 하나 더 만들자.." → "응, 그렇게 해" (2026-12-30). 브랜드 계정은 Apps Script 허용 창을 못 지나서, 서버를 하나 더 두지 않고 지금 서버에 말랑이 스토리 열쇠를 하나 더 넣었어요.
+- 하는 일 (`backend/LongformUpload.js`): 「게시」는 맡기기만 하고, 10분 트리거 `syncPublishing`의 맨 마지막에 드라이브 「EP13-…/완료」의 본편 · 세로 쇼츠를 **비공개 + 예약 시각**으로 말랑이 스토리에 올려요. 올린 뒤 롱폼 탭에 단계 「예약」 · 공개일 · 링크 · 썸네일을 적고, 유튜브 처리가 끝나면 썸네일 두 장을 넣어요.
+- 웹 (화면은 HIKARY님이 정함: "웅 좋아", 2026-12-30): 롱폼 EP13부터 「정보」 탭 맨 위에 「유튜브」 칸이 있어요. 빠진 파일 · 「게시」 · 올리는 중(30초마다 다시 읽음) · 예약됨 · 오류를 보여 줘요. 「게시」 창의 날짜는 적어 둔 공개일, 없으면 앞 편 다음 화 · 토 08:00이에요. 오류는 대시보드 「할 일」에도 떠요.
+- 웹이 서버보다 먼저 열려도 돼요: 서버가 2.32.0보다 예전이면 그 칸에 「서버를 새로 올리면 여기서 바로 게시할 수 있어요」만 나와요.
+- 「완료」에 있어야 하는 다섯 개: `…-본편.mp4` · `…-쇼츠.mp4` · `…-썸네일.png` · `…-쇼츠-썸네일.png` · `upload.json`(모양은 아래 PC 도구와 같아요). 하나라도 없거나 둘이면 맡기지 못해요.
+- 막는 것: EP12까지, 지금부터 1시간 안쪽, 다른 채널, 제목이 똑같은 영상, 본편과 쇼츠 제목이 같음. 공개 5분 전까지 다 못 올리면 바로 공개되지 않게 멈추고 「오류」예요.
+- 하루 30분까지만: 트리거는 하루 90분을 쇼츠 결과 · 스레드와 같이 써요. 계속 실패해도 롱폼은 하루 30분에서 쉬고 다음 날 이어서 올려요. Apps Script 「실행」의 로그 `sync seconds: posts …, longform …`에서 나눠 볼 수 있어요.
+- 두 번 올리지 않기: 올리는 자리를 첫 바이트 전에 스크립트 속성 `LONGFORM_JOBS`에 적고, 끊기면 그 자리에 먼저 물어요. **`LONGFORM_JOBS`는 손으로 지우지 않아요.**
+- 열쇠 넣기 (HIKARY님, 한 번): `node tools/longform-upload.mjs key` → 값은 화면에 안 나오고 클립보드에만 담기고, 지금 쓰는 서버의 「프로젝트 설정」이 열려요 → 스크립트 속성 `YOUTUBE_MALANG`에 붙여 넣고 저장 → 돌아와 Enter (클립보드를 비워요). 허용이 끊기면 「말랑이 스토리 허용이 끊겼어요」가 뜨고, `login`과 `key`를 다시 해요.
+- 배포 순서 (10~17시에 해요. 07:40~08:20은 피해요):
+  1. 열쇠 넣기 (위)
+  2. `clasp push` → 편집기에서 `youtubeCheck` ▶ — 허용 창이 다시 뜨면 허용해요 (고급 서비스 Drive v3가 늘었어요. 권한 목록은 그대로예요). 로그는 그대로 「HikaryVibe」여야 해요.
+  3. `create-version` → `update-deployment` → 그다음 웹(`docs/`)을 푸시
+  4. `node tools/register.mjs longform-check` → 「채널 말랑이 스토리 · 드라이브 본편 …MB」. 아무것도 올리지 않아요.
+  5. 비공개 시험: 드라이브에 「EP999-시험/완료」를 만들고 게시해요. EP999는 공개 예약 없이 비공개로만 올라가고 롱폼 탭에 적히지 않아요. 스튜디오에서 공개 상태가 「비공개」인지, 「일부 공개」로 바꿀 수 있는지 봐요 — 유튜브가 비공개로 잠그는 규칙은 2026-11-02에 없어졌지만, 채널 설정에 따라 기본이 비공개일 수 있다고 해요.
+- 되돌리기: 스크립트 속성 `YOUTUBE_MALANG`을 지우면 말랑이 스토리에는 아무것도 못 올려요. 쇼츠(HikaryVibe)는 그대로예요.
+
+### 롱폼을 이 PC에서 유튜브에 올리기 (2026-12-30, 서버 길이 시험을 통과할 때까지 대비용)
+
+- HIKARY님 승인: "그럼 롱폼도 가능한거 아냐?" → "응, 맡겨" (2026-12-29)
+- 말랑이 스토리 본편과 세로 쇼츠를 `tools/longform-upload.mjs`가 **비공개 + 예약 시각**으로 올려요. 제목 · 설명 · 태그 · 교육 · 한국어 · 아동용 아님 · AI 사용 「아니요」 · 썸네일까지 넣고, 롱폼 탭도 「예약」으로 바꿔요 (`longform-reserve`와 같은 함수). 최종 화면 · 카드 · 댓글 고정 · 쇼츠 「관련 동영상」은 손으로 해요.
+- **한 편은 한쪽에서만 올려요.** 서버와 이 도구는 서로의 기록을 몰라요 (제목이 똑같은 영상이 채널에 있으면 둘 다 멈추기는 해요).
+- 최종본 폴더 `EP13-…`에 다섯 개가 있어야 해요: `…-본편.mp4` · `…-쇼츠.mp4` · `…-썸네일.png` · `…-쇼츠-썸네일.png` · `upload.json`(UTF-8).
+
+  ```json
+  {
+    "title": "본편 제목",
+    "description": "본편 설명 (줄바꿈은 \n)",
+    "tags": ["말랑이 스토리", "실화"],
+    "shorts": { "title": "쇼츠 제목 #말랑이스토리", "description": "쇼츠 설명", "tags": ["말랑이 스토리"] }
+  }
+  ```
+- 하는 법:
+  1. 처음 한 번 (HIKARY님): Google Cloud `hikary-youtube` 프로젝트에서 「데스크톱 앱」 OAuth 클라이언트를 만들어 JSON을 받고, `node tools/longform-upload.mjs login <받은 JSON>` → 열린 창에서 **「말랑이 스토리」**를 골라 허용해요. 동의 화면의 게시 상태는 「프로덕션」이어야 해요 — 「테스트」면 7일마다 끊겨요.
+  2. `node tools/longform-upload.mjs 13 "2027-01-09 08:00"` — 올릴 내용만 보여 줘요.
+  3. 뒤에 `--go`를 붙이면 올려요. 끊기면 **같은 명령을 다시** 돌려요.
+- 올리기 전에 멈추는 것: EP01~EP12, 지났거나 30분도 안 남은 시각, 없는 파일, 100자 넘는 제목 · 500자 넘는 태그, 허용한 채널이 말랑이 스토리가 아님, 제목이 똑같은 영상이 이미 채널에 있음.
+- 두 번 올리지 않기: 올리는 자리(이어 올리기 주소)와 영상 번호를 첫 바이트 전부터 `~/.hikary-youtube/EP13.json`에 적어요. 다시 돌리면 그 자리에 먼저 물어요. **이 파일은 손으로 지우지 않아요.**
+- `~/.hikary-youtube`에는 클라이언트와 토큰도 있어요. 저장소에 넣거나 채팅에 붙이지 않아요. 6개월 동안 안 쓰면 구글이 토큰과 클라이언트를 없앨 수 있어요 → `login`을 다시 해요.
+- 올린 뒤에 제목이나 시각을 바꾸려면 유튜브 스튜디오에서 바꿔요.
 
 ### v3.18.0 유튜브 쇼츠 직접 예약 (2026-12-29, 서버 2.31.0)
 

@@ -402,8 +402,8 @@ function readLongforms_(input) {
     });
   } catch (error) { driveError = driveTrouble_(error); }
   var episodes = Object.keys(byEp).map(function(ep) { return byEp[ep]; }).sort(function(a, b) { return b.ep - a.ep; });
-  var youtube = longformYoutube_(sheet, !!(input && input.refresh));
-  episodes.forEach(function(item) { item.youtube = episodeYoutube_(item.sheet, youtube); });
+  var youtube = longformYoutube_(sheet, !!(input && input.refresh)), jobs = longformJobs_();
+  episodes.forEach(function(item) { item.youtube = episodeYoutube_(item.sheet, youtube); item.upload = longformTrouble_(jobs[item.ep], item.sheet); }); // v2.32.0 upload: { text, error } for 「할 일」, or nothing
   var out = { episodes: episodes, stages: LONGFORM_STAGES, driveError: driveError, checkedAt: driveTime_(new Date()) };
   var head = youtubeHead_(youtube); Object.keys(head).forEach(function(key) { out[key] = head[key]; });
   return out;

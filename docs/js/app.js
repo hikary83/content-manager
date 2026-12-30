@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  // v3.19.0 (2026-12-30, server 2.32.0): 롱폼 › 정보 has 「유튜브」 — 「게시」 sends the EP's final files from Drive to 말랑이 스토리 without the PC, and shows how it goes.
   // v3.18.0 (2026-12-29, server 2.31.0): YouTube goes up through our own server, not Buffer — v3.17.3's hand-upload days and pushed minutes are gone. 「할 일」 and ✎ say when an upload is being tried again, ✎ when a thumbnail could not go in.
   // v3.17.2 (2026-12-15): a product line in a month cell opens its ✎ window (롱폼 its EP page); the rest of the cell still picks the day.
   // v3.17.1 (2026-12-15): 스레드 card news beside the cover (‹ › and 1/6) and a big view with swipe · ← → · Esc, also from the SNS-tab cards.
@@ -640,6 +641,7 @@
     const add = (text, ...actions) => { const line = element('div', 'trow'); line.append(element('span', '', text), ...actions); items.push(line); };
     const tick = (row, key) => button('체크', () => { openDetail(row); showTab(key); });
     // v3.14.0: 「예정일」 tomorrow or sooner (or gone by) with nothing scheduled yet — on top, oldest first: the owner looks every morning.
+    for (const item of longforms.filter(one => one.upload?.error)) { add(`${epName(item.ep)} 유튜브 ${item.upload.text}`, button('보기', () => { location.hash = `#longform/${item.ep}/info`; })); items.at(-1).title = item.upload.error; } // v3.19.0
     const soon = dayKey(addDays(new Date(), 1));
     for (const row of rows.filter(row => planOf(row) && planOf(row) <= soon).sort((a, b) => planOf(a).localeCompare(planOf(b)))) {
       const plan = planOf(row);
@@ -1026,7 +1028,9 @@
     }
     $('cloudUsage').replaceChildren(line, parts);
   }
+  let serverVersion = ''; // v3.19.0
   function useStatus(status) {
+    serverVersion = status.version || '';
     if (status.settings && !status.settings.error) applySettings(status.settings); // v3.10.0 (server 2.22.0) 「설정」
     if ('cloudinary' in status) { const high = cloudHigh(); cloudUsage = status.cloudinary; renderCloudUsage(); if (cloudHigh() !== high) renderDashboard(); } // v3.11.0
     if ('threads' in status && JSON.stringify(status.threads) !== JSON.stringify(threadsInfo)) { threadsInfo = status.threads; renderDashboard(); } // v3.17.0 할 일
@@ -1804,10 +1808,99 @@
     kv(rows, '최종본 폴더', drive?.name ? `D:\\01.개인자료\\@SNS Contents\\@@말랑이스토리\\${drive.name}` : '');
     kv(rows, '고친 때', sheet?.updatedAt || '');
     more.append(rows);
-    const nodes = [stages, facts, more];
+    const nodes = [...(ep.no > LONG_BY_HAND && (ep.page || ep.upload) ? [uploadSection()] : []), stages, facts, more];
     if (!sheet) nodes.unshift(element('p', 'hint', `운영대장 「롱폼」 탭에 ${epName(ep.no)} 줄이 아직 없어요. 단계를 고르거나 「고치기」로 저장하면 줄이 생겨요.`));
     box.replaceChildren(...nodes);
   }
+  // v3.19.0 (server 2.32.0 LongformUpload.js) 정보 › 유튜브: the EP's final files in Drive 「완료」, 「게시」 with a day and time, and how the
+  // upload goes. Read only when the 정보 tab is open (it lists a Drive folder), and every 30 s while something goes up.
+  const LONG_BY_HAND = 12; // EP01–12 went up in YouTube Studio (= server, tested)
+  const LONG_PARTS = [['main', '본편'], ['shorts', '세로 쇼츠']];
+  const LONG_DAYS = [2, 6], LONG_TIME = '08:00', LONG_LEAD = 60 * 60e3; // 화 · 토 08:00; the upload itself needs room (= server)
+  const uploading = up => LONG_PARTS.some(([key]) => ['대기', '올리는 중'].includes(up?.parts[key].state));
+  const uploadLeft = up => LONG_PARTS.filter(([key]) => ['', '오류'].includes(up.parts[key].state));
+  let uploadTimer = 0;
+  // The web can open before the new server is out: say so instead of the server's bare refusal ('' = the version is not known yet).
+  const oldServer = () => { const [major, minor] = serverVersion.split('.').map(Number); return !!serverVersion && (major < 2 || major === 2 && minor < 32); };
+  async function loadUpload() {
+    clearTimeout(uploadTimer); const one = ep, was = uploading(one.upload);
+    try { one.upload = await HikaryApi.request('longformUpload', { ep: one.no }); one.uploadError = ''; }
+    catch (error) {
+      one.uploadError = error.message || '드라이브 「완료」 폴더를 읽지 못했어요.';
+      if (!serverVersion) await HikaryApi.request('status').then(useStatus).catch(() => {});
+    }
+    if (ep !== one) return;
+    if (was && !uploading(one.upload)) return loadEp(false); // done: 단계 · 공개일 · 링크 · 썸네일 are in the ledger now
+    if ($('epUpload')) $('epUpload').replaceWith(uploadSection(false));
+    if (uploading(one.upload)) uploadTimer = setTimeout(() => { if (ep === one && view === 'longform' && ep.tab === 'info') void loadUpload(); }, 30e3);
+  }
+  function uploadSection(read = true) {
+    if (read && !oldServer() && !(uploadTimer && uploading(ep.upload))) void loadUpload();
+    const up = ep.upload, section = element('section', 'ep-sec'), box = element('div', 'up-box'); section.id = 'epUpload';
+    const head = element('div', 'sec-head'); head.append(element('h2', '', '유튜브')); section.append(head, box);
+    if (oldServer()) { box.append(element('p', 'hint', '서버를 새로 올리면 여기서 바로 게시할 수 있어요. 그때까지는 유튜브 스튜디오에서 올려 주세요.')); return section; }
+    if (ep.uploadError) box.append(element('p', 'hint warn', ep.uploadError));
+    if (!up) { if (!ep.uploadError) box.append(waitingBox('드라이브 「완료」 폴더를 읽는 중…')); return section; }
+    const left = uploadLeft(up), lacking = left.length > 0 && up.checks.some(item => item.why);
+    if (lacking) {
+      box.append(element('p', 'up-say', '드라이브 「완료」 폴더에 빠진 것이 있어요'));
+      for (const item of up.checks) { const line = element('div', `up-check ${item.why ? 'no' : 'ok'}`); line.append(element('b', '', item.what), element('small', '', item.why || item.note)); box.append(line); }
+    } else for (const [key, name] of LONG_PARTS) box.append(uploadPart(up.parts[key], name));
+    const foot = element('div', 'up-foot');
+    if (uploading(up)) foot.append(element('small', '', '이 화면을 닫아도 돼요. PC가 꺼져 있어도 서버가 이어서 올려요.'));
+    else if (!left.length) { if (LONG_PARTS.some(([key]) => up.parts[key].state === '예약됨')) foot.append(element('small', '', '스튜디오에서 할 일: 최종 화면 · 카드 · 앞 편 고정 댓글 · 공개 뒤 쇼츠 「관련 동영상」')); }
+    else {
+      const go = button(left.some(([key]) => up.parts[key].state === '오류') ? '다시 게시' : '게시', () => openLongPublish(), 'btn primary'); go.disabled = lacking || !up.connected;
+      foot.append(element('small', '', !up.connected ? '말랑이 스토리 열쇠(스크립트 속성 YOUTUBE_MALANG)를 넣으면 게시할 수 있어요.' : lacking ? '다 올라오면 게시할 수 있어요.' : `영상 · 썸네일 · 글이 다 있어요 (${up.checkedAt.slice(11)} 확인)`), go);
+    }
+    if (foot.childElementCount) box.append(foot);
+    return section;
+  }
+  function uploadPart(part, name) {
+    const box = element('div', 'up-part'), head = element('div', 'up-h'); head.append(element('b', '', name));
+    const when = part.at ? ` ${part.at.slice(5).replace('-', '.')}` : '';
+    const chip = { 대기: ['chip doing', '차례 기다리는 중'], '올리는 중': ['chip doing', '올리는 중'], 예약됨: ['stage sched', `예약${when}`], 공개: ['stage done', '공개'], 오류: ['chip err', '오류'] }[part.state];
+    if (chip) head.append(element('span', chip[0], chip[1])); else head.append(element('small', '', part.note));
+    box.append(head, element('p', 'up-t', part.title.replaceAll('#', '#\u2060')));
+    if (part.state === '올리는 중' || part.state === '대기') { box.append(progress(`${part.percent}%`, [part.percent, 100])); box.lastChild.lastChild.remove(); }
+    if (part.error) box.append(element('p', part.state === '오류' ? 'up-err' : 'up-note', part.error));
+    if (['', '오류'].includes(part.state)) {
+      const more = element('details', 'up-more'); more.append(element('summary', '', '설명 · 태그 보기'), element('div', 'up-d', part.description), element('p', 'up-tags', `태그 ${part.tags.length}개 — ${part.tags.join(', ')}`)); box.append(more);
+    }
+    if (part.id) box.append(link(part.state === '공개' ? '유튜브에서 보기 ↗' : '스튜디오에서 열기 ↗', part.state === '공개' ? `https://youtu.be/${part.id}` : `https://studio.youtube.com/video/${part.id}/edit`, 'up-link'));
+    return box;
+  }
+  // The day it opens on: the time the other part has → 공개일 in the ledger → the next 화 · 토 08:00 after the last EP with a day.
+  function longDefault(up, publishAt) {
+    const soonest = Date.now() + LONG_LEAD, on = text => text && new Date(`${text.slice(0, 10)}T${text.slice(11, 16) || LONG_TIME}`);
+    const other = on(LONG_PARTS.map(([key]) => up.parts[key]).find(part => part.state === '예약됨')?.at); if (other > soonest) return [other, '먼저 예약된 것과 같은 시각이에요'];
+    const own = on(publishAt); if (own > soonest) return [own, `적어 둔 공개일 ${publishText(publishAt)}로 골라 뒀어요`];
+    const at = on([up.last.slice(0, 10), today()].sort().at(-1)); // up.last from the server: the list may still be loading (13 s cold)
+    do at.setDate(at.getDate() + 1); while (!LONG_DAYS.includes(at.getDay()) || at <= soonest);
+    return [at, `앞 편 다음 ${DOW[at.getDay()]}요일 ${LONG_TIME}로 골라 뒀어요`];
+  }
+  function openLongPublish() {
+    const up = ep.upload, [at, why] = longDefault(up, epSheet()?.publishAt), dialog = $('longPublishDialog');
+    $('longPublishFor').textContent = `${epName(ep.no)} · 말랑이 스토리`; $('longPublishPlan').textContent = why; $('longPublishCode').value = '';
+    $('longPublishDate').value = at.toLocaleDateString('sv-SE'); $('longPublishTime').value = at.toTimeString().slice(0, 5);
+    $('longPublishParts').replaceChildren(...LONG_PARTS.map(([key, name]) => {
+      const part = up.parts[key], open = ['', '오류'].includes(part.state), place = element('label', `place${open ? '' : ' off'}`), box = element('input'); Object.assign(box, { type: 'checkbox', value: key, checked: open, disabled: !open });
+      place.append(box, element('span', '', name), element('small', '', open ? part.note : `${part.state} ${part.at}`)); return place;
+    }));
+    dialog.showModal(); dialog.querySelector('.dialog-body').scrollTop = 0;
+  }
+  $('longPublishClose').onclick = $('longPublishCancel').onclick = () => $('longPublishDialog').close();
+  $('longPublishForm').onsubmit = event => {
+    event.preventDefault();
+    const at = `${$('longPublishDate').value} ${$('longPublishTime').value}`, parts = [...$('longPublishParts').querySelectorAll('input:checked')].map(box => box.value);
+    if (!parts.length) { alert('올릴 것을 골라 주세요.'); return; }
+    if (!(new Date(at.replace(' ', 'T')) > Date.now() + LONG_LEAD)) { alert('올리는 데 시간이 걸려서, 지금부터 1시간 뒤 이후로 골라 주세요.'); return; }
+    void task(async () => {
+      ep.upload = await HikaryApi.request('longformPublish', { ep: ep.no, at, parts, code: $('longPublishCode').value });
+      $('longPublishCode').value = ''; $('longPublishDialog').close(); $('epUpload').replaceWith(uploadSection(false)); toast(`${epName(ep.no)} 게시를 맡겼어요. 10분 안에 올리기 시작해요.`);
+      uploadTimer = setTimeout(() => void loadUpload(), 30e3);
+    });
+  };
   function editForm() {
     const draft = ep.edit.draft; const form = element('form', 'ep-edit'); form.noValidate = true;
     const field = (label, input, extra) => { const box = element('label', 'ef'); box.append(element('span', 'el', label), input); if (extra) box.append(extra); return box; };

@@ -220,12 +220,15 @@ function deleteVideo_(url) {
   if (!cloudinary_()) return false;
   var id = videoPublicId_(url); return id ? destroyCloudinary_('video', id) : true;
 }
+function cloudinarySign_(params, secret) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_1, Object.keys(params).sort().map(function(name) { return name + '=' + params[name]; }).join('&') + secret, Utilities.Charset.UTF_8)
+    .map(function(byte) { return ('0' + ((byte + 256) % 256).toString(16)).slice(-2); }).join('');
+}
 // One signed destroy (resource 'video' or 'image', v2.21.0 drafts too); invalidate also drops the CDN copies.
 function destroyCloudinary_(resource, id) {
   var config = cloudinary_(); if (!config) return false;
   var timestamp = String(Math.floor(Date.now() / 1000));
-  var signature = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_1, 'invalidate=true&public_id=' + id + '&timestamp=' + timestamp + config.secret, Utilities.Charset.UTF_8)
-    .map(function(byte) { return ('0' + ((byte + 256) % 256).toString(16)).slice(-2); }).join('');
+  var signature = cloudinarySign_({ invalidate: 'true', public_id: id, timestamp: timestamp }, config.secret);
   try {
     var response = UrlFetchApp.fetch('https://api.cloudinary.com/v1_1/' + config.cloud + '/' + resource + '/destroy', { method: 'post', payload: { invalidate: 'true', public_id: id, timestamp: timestamp, api_key: config.key, signature: signature }, muteHttpExceptions: true });
     if (response.getResponseCode() !== 200) return false;
@@ -310,6 +313,13 @@ function publish_(input) {
 // was asked about every run, one call each — three products scheduled days ahead used up the free plan's daily calls on
 // 2026-11-11, and the refusals were swallowed, so the ledger silently stopped filling.
 function syncPublishing() {
+  var started = Date.now(), posts;
+  try { syncPosts_(); } finally {
+    posts = Date.now(); try { syncLongformUpload_(started); } catch (_) {} // v2.32.0: 말랑이 스토리 uploads take minutes, so last (LongformUpload.js); errors stay on the EP
+    console.info('sync seconds: posts ' + Math.round((posts - started) / 1000) + ', longform ' + Math.round((Date.now() - posts) / 1000)); // 90 minutes a day for all triggers
+  }
+}
+function syncPosts_() {
   try { syncStudy_(); } catch (_) {} // v2.16.0: Slack #스터디 first (Study.js) — nothing to do with Buffer, so it runs while Buffer rests too
   try { syncDrafts_(); } catch (_) {} // v2.21.0: drafts of done or old requests leave Cloudinary (Requests.js) — no Buffer either
   try { syncLongform_(); } catch (_) {} // v2.28.0: 롱폼 links of EPs just gone public (Longform.js) — YouTube, not Buffer; its own errors are kept there

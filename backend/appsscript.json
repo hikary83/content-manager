@@ -9,6 +9,6 @@
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly"
   ],
-  "dependencies": { "enabledAdvancedServices": [{ "userSymbol": "YouTube", "version": "v3", "serviceId": "youtube" }] },
+  "dependencies": { "enabledAdvancedServices": [{ "userSymbol": "YouTube", "version": "v3", "serviceId": "youtube" }, { "userSymbol": "Drive", "version": "v3", "serviceId": "drive" }] },
   "webapp": { "executeAs": "USER_DEPLOYING", "access": "ANYONE_ANONYMOUS" }
 }

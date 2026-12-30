@@ -1,6 +1,6 @@
 /* Public configuration only. Never put API keys in this file.
  * v2.9.0: the server needs a login. The session token lives in this browser only (localStorage when 「로그인 유지」, else sessionStorage). */
-window.HIKARY_CONFIG = Object.freeze({ version: '3.18.0', apiUrl: 'https://script.google.com/macros/s/AKfycbzN9mw2OKRKHdEYjUCqv3sYOsp5LPKRLhBP7yR_8pwfK3j1FKY-4eUc5hdG6FOLov1z/exec' });
+window.HIKARY_CONFIG = Object.freeze({ version: '3.19.0', apiUrl: 'https://script.google.com/macros/s/AKfycbzN9mw2OKRKHdEYjUCqv3sYOsp5LPKRLhBP7yR_8pwfK3j1FKY-4eUc5hdG6FOLov1z/exec' });
 
 window.HikaryApi = (() => {
   const endpoint = window.HIKARY_CONFIG.apiUrl;
@@ -14,7 +14,7 @@ window.HikaryApi = (() => {
   // v3.15.1: Google sometimes never runs a call, or never sends its answer back — 2026-12-04, 6 of 16 reads stuck past 90 s while the
   // script itself always took 1–6 s. Reads wait 20 s and go again, 3 tries (60 s at most, as before). Writes, 「게시」 and the Coupang
   // calls still go once with 60 s, so nothing is done twice and no Coupang call is spent twice.
-  const READS = ['status', 'list', 'requests', 'studies', 'longforms', 'longform', 'longformDoc', 'sotong'];
+  const READS = ['status', 'list', 'requests', 'studies', 'longforms', 'longform', 'longformDoc', 'sotong', 'longformUpload'];
   const again = error => Object.assign(error, { again: true }); // no answer, a 5xx or an unreadable page: worth another try
   async function send(action, payload, requestId, session, wait) {
     let response;
@@ -50,7 +50,7 @@ window.HikaryApi = (() => {
       }
       return result.data;
     } catch (error) {
-      if (error.name === 'TimeoutError') throw new Error(['save', 'delete', 'publish'].includes(action) ? '응답이 늦어요. 새로고침해서 반영됐는지 확인한 뒤 다시 시도해주세요.' : '응답 시간이 초과됐어요. 잠시 후 다시 시도해주세요.');
+      if (error.name === 'TimeoutError') throw new Error(['save', 'delete', 'publish', 'longformPublish'].includes(action) ? '응답이 늦어요. 새로고침해서 반영됐는지 확인한 뒤 다시 시도해주세요.' : '응답 시간이 초과됐어요. 잠시 후 다시 시도해주세요.');
       throw error;
     } finally {
       pending.delete(requestId);

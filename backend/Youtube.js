@@ -20,7 +20,8 @@ var YOUTUBE_LATE_HOURS = 6, YOUTUBE_RUN_MS = 90e3;
 
 function videoId_(value) { return /^[\w-]{11}$/.test(value || '') ? value : ''; }
 function ownYoutube_(value) { return value === YOUTUBE_ASKED || !!videoId_(value); } // ours, not a Buffer post
-function youtubeToken_() { return ScriptApp.getOAuthToken(); } // the one place that signs in
+var YOUTUBE_AS = ''; // v2.32.0: 말랑이 스토리's own token, only while asMalang_ runs (LongformUpload.js); '' = the script owner, HikaryVibe
+function youtubeToken_() { return YOUTUBE_AS || ScriptApp.getOAuthToken(); } // the one place that signs in
 // again: the 10-minute trigger tries the same row again; without it the place becomes 오류.
 function youtubeError_(message, again) { var error = userError_(message); error.again = !!again; return error; }
 function youtubeFetch_(url, options) {
@@ -32,7 +33,7 @@ function youtubeRefusal_(response) {
   var code = response.getResponseCode(); var body = {}; try { body = JSON.parse(response.getContentText() || '{}'); } catch (_) {}
   var google = body.error || {}; var reason = google.errors && google.errors[0] && google.errors[0].reason || '';
   var text = String(google.message || 'HTTP ' + code).replace(/<[^>]*>/g, '').slice(0, 200).replace(/\.?\s*$/, '.');
-  var allow = code === 401 || /insufficient|scope/i.test(reason + ' ' + text) ? ' Apps Script 편집기에서 youtubeCheck를 실행해 유튜브를 허용해 주세요.' : '';
+  var allow = code === 401 || /insufficient|scope/i.test(reason + ' ' + text) ? ' ' + (YOUTUBE_AS ? MALANG_AGAIN : 'Apps Script 편집기에서 youtubeCheck를 실행해 유튜브를 허용해 주세요.') : '';
   // Sign-in, quota, the channel's daily upload limit and YouTube's own trouble pass; a refused request would be refused again.
   return youtubeError_('유튜브 오류: ' + text + allow, [401, 403, 429].indexOf(code) >= 0 || code >= 500 || reason === 'uploadLimitExceeded');
 }
@@ -47,10 +48,10 @@ function youtubeVideos_(ids, part) {
   for (var i = 0; i < ids.length; i += 50) (youtubeRead_('videos?part=' + part + '&maxResults=50&id=' + ids.slice(i, i + 50).join(',')).items || []).forEach(function(item) { found[item.id] = item; });
   return found;
 }
-// The signed-in channel's name — throws unless it is HikaryVibe, so nothing ever goes up on another channel (말랑이 스토리, a company one).
-function youtubeChannel_() {
+// The signed-in channel's name — throws unless it is HikaryVibe (or the one asked for), so nothing ever goes up on another channel.
+function youtubeChannel_(id, label) {
   var channel = (youtubeRead_('channels?part=snippet&mine=true').items || [])[0]; var name = channel && channel.snippet && channel.snippet.title || '';
-  if (!channel || channel.id !== HIKARY_CHANNEL) throw youtubeError_('허용한 유튜브 채널이 HikaryVibe가 아니에요 (' + (name || '채널 없음') + '). 아무것도 올리지 않았어요.');
+  if (!channel || channel.id !== (id || HIKARY_CHANNEL)) throw youtubeError_('허용한 유튜브 채널이 ' + (label || 'HikaryVibe') + '가 아니에요 (' + (name || '채널 없음') + '). 아무것도 올리지 않았어요.');
   return name;
 }
 // The owner runs this in the Apps Script editor (▶): it opens the permission window when a scope is missing, then names the channel.
@@ -201,9 +202,9 @@ function uploadYoutube_(entry, jobs) {
   }
 }
 function late_(at) { return Date.now() - at > YOUTUBE_LATE_HOURS * 3600e3; }
-// Opens a resumable session (no video yet) → its address. Under 2 minutes to go, or past: public at once.
-function startYoutube_(text, at, size) {
-  var status = at - Date.now() > 120e3 ? { privacyStatus: 'private', publishAt: new Date(at).toISOString(), selfDeclaredMadeForKids: false } : { privacyStatus: 'public', selfDeclaredMadeForKids: false };
+// Opens a resumable session (no video yet) → its address. Under 2 minutes to go, or past: public at once — unless the caller gives the status.
+function startYoutube_(text, at, size, status) {
+  status = status || (at - Date.now() > 120e3 ? { privacyStatus: 'private', publishAt: new Date(at).toISOString(), selfDeclaredMadeForKids: false } : { privacyStatus: 'public', selfDeclaredMadeForKids: false });
   var response = youtubeFetch_(YOUTUBE_UPLOADS + 'videos?uploadType=resumable&part=snippet,status', { method: 'post', contentType: 'application/json; charset=UTF-8',
     headers: { 'X-Upload-Content-Type': 'video/mp4', 'X-Upload-Content-Length': String(size) }, payload: JSON.stringify({ snippet: text, status: status }) });
   if (response.getResponseCode() !== 200) throw youtubeRefusal_(response);
@@ -224,14 +225,15 @@ function youtubePut_(uri, range, payload) {
   var refused = youtubeRefusal_(response); if (!refused.again) refused.message += ' 유튜브 스튜디오에 이 영상이 없을 때만 다시 게시해 주세요.'; // 404: the session is gone, and what it had is unknown
   throw refused;
 }
-// Our Cloudinary mp4 from byte `from`, YOUTUBE_CHUNK at most → { blob, to (its last byte), size (the whole file) }.
-function videoPart_(url, from) {
-  var response; try { response = UrlFetchApp.fetch(url, { headers: { Range: 'bytes=' + from + '-' + (from + YOUTUBE_CHUNK - 1) }, muteHttpExceptions: true }); } catch (_) { throw youtubeError_('Cloudinary에서 영상을 받지 못했어요.', true); }
+// Our Cloudinary mp4 (or, with the owner's token, a Drive file) from byte `from`, YOUTUBE_CHUNK at most → { blob, to (its last byte), size (the whole file) }.
+function videoPart_(url, from, token) {
+  var where = token ? '드라이브' : 'Cloudinary', headers = { Range: 'bytes=' + from + '-' + (from + YOUTUBE_CHUNK - 1) }; if (token) headers.Authorization = 'Bearer ' + token;
+  var response; try { response = UrlFetchApp.fetch(url, { headers: headers, muteHttpExceptions: true }); } catch (_) { throw youtubeError_(where + '에서 영상을 받지 못했어요.', true); }
   var code = response.getResponseCode(); var range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(responseHeaders_(response)['content-range'] || '');
-  if (code === 404) throw userError_('Cloudinary에 영상이 없어요. 영상을 다시 올린 뒤 게시해 주세요.');
+  if (code === 404) throw userError_(where + '에 영상이 없어요. 영상을 다시 올린 뒤 게시해 주세요.');
   if (code === 206 && range && Number(range[1]) === from) return { blob: response.getBlob(), to: Number(range[2]), size: Number(range[3]) };
   if (code === 200 && !from) { var size = response.getBlob().getBytes().length; return { blob: response.getBlob(), to: size - 1, size: size }; } // the whole file anyway
-  throw youtubeError_('Cloudinary에서 영상을 받지 못했어요 (' + code + ').', true);
+  throw youtubeError_(where + '에서 영상을 받지 못했어요 (' + code + ').', true);
 }
 
 // 「지표」 of the YouTube places (Publish.js syncMetrics_, once a day): views · likes · comments. Average view time is not in this API.

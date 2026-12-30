@@ -36,7 +36,7 @@ function runtime({ legacy = false } = {}) {
     UrlFetchApp: { fetch() { fetches++; throw new Error('unexpected network'); } },
     CacheService: { getScriptCache: () => ({ get: key => cache.get(key) ?? null, put: (key, value) => cache.set(key, value) }) }
   });
-  for (const name of ['Code','Product','Gemini','Coupang','Requests','Publish','Auth','Study','Settings','Longform','Threads','Youtube']) vm.runInContext(readFileSync(new URL(`../backend/${name}.js`,import.meta.url),'utf8'),context);
+  for (const name of ['Code','Product','Gemini','Coupang','Requests','Publish','Auth','Study','Settings','Longform','Threads','Youtube','LongformUpload']) vm.runInContext(readFileSync(new URL(`../backend/${name}.js`,import.meta.url),'utf8'),context);
   props.set('TOOL_KEY', TOOL);
   const raw = context.doPost; context.doPost = event => { const body = JSON.parse(event.postData.contents); if (!('token' in body)) body.token = TOOL; return raw({ postData: { contents: JSON.stringify(body) } }); };
   return { context, rows, props, tabs, cache, writes: () => writes, fetches: () => fetches };
@@ -255,12 +255,13 @@ test('요청은 쿠팡 주소·파트너스 링크 모양을 확인하고, 상�
 // v2.31.0 a fake YouTube (Youtube.js): resumable sessions that remember their bytes, videos, thumbnails. `fault` may answer a call
 // itself (return a reply) or break after YouTube did its part (return 'lost': the answer never arrives).
 function shortsChannel() {
-  const yt = { channel: { id: 'UCR_1QiafbgzUTqjSMNhKhjQ', snippet: { title: 'HikaryVibe' } }, size: 1000, sessions: new Map(), videos: new Map(), thumbs: [], puts: [], fault: () => null, take: Infinity };
+  const yt = { channel: { id: 'UCR_1QiafbgzUTqjSMNhKhjQ', snippet: { title: 'HikaryVibe' } }, size: 1000, sessions: new Map(), videos: new Map(), thumbs: [], puts: [], fault: () => null, take: Infinity, token: 'owner-token' };
   const reply = (code, body = {}, headers = {}) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body), getAllHeaders: () => headers });
   const refuse = (code, reason, message) => reply(code, { error: { code, message, errors: [{ reason }] } });
   const answer = (url, options) => {
-    assert.equal(options.headers.Authorization, 'Bearer owner-token');
+    assert.equal(options.headers.Authorization, 'Bearer ' + yt.token);
     const at = new URL(url), step = at.pathname.replace('/upload/youtube/v3/', 'upload:').replace('/youtube/v3/', '');
+    if (step === 'playlistItems') return reply(200, { items: [...yt.videos].map(([id, video]) => ({ snippet: { title: video.snippet.title, resourceId: { videoId: id } } })) });
     if (step === 'channels') return reply(200, { items: yt.channel ? [yt.channel] : [] });
     if (step === 'videos') return reply(200, { items: at.searchParams.get('id').split(',').filter(id => yt.videos.has(id)).map(id => ({ id, ...yt.videos.get(id) })) });
     if (step === 'upload:thumbnails/set') { yt.thumbs.push(at.searchParams.get('videoId')); return reply(200); }
@@ -1506,4 +1507,142 @@ test('v2.29.0 등록 도구의 예전 entry.json 저장은 스레드 글·사진
   assert.deepEqual([entry().threads, entry().threadsReply, entry().threadsImages, entry().threadsPostId, entry().notes], [input.threads, input.threadsReply, input.threadsImages, '9000/9001', '메모']);
   assert.throws(() => env.context.saveEntry_({ ...sample(), threadsImages: 'javascript:alert(1)' }), /스레드 이미지/);
   assert.throws(() => env.context.saveEntry_({ ...sample(), threadsPostId: '9000/abc' }), /스레드 게시 ID/);
+});
+
+// ── v2.32.0 말랑이 스토리 (LongformUpload.js): Drive 「완료」 → YouTube with 말랑이 스토리's own key, in the same run as HikaryVibe's 쇼츠.
+// Two fake channels told apart by the token, a clock that can be moved, and a lock that must never be held during a network call.
+const MAL_KEY = { client_id: 'cid-secret', client_secret: 'csec-secret', refresh_token: 'refresh-secret' };
+const MAL_AT = '2099-01-10 08:00';
+function malangEnv() {
+  const base = publishEnv(), { env } = base, mal = shortsChannel(), hikary = env.context.UrlFetchApp.fetch;
+  Object.assign(mal, { token: 'mal-token', size: 100e6, channel: { id: 'UCF0h5zdcpsJAx7m4wITKscA', snippet: { title: '말랑이 스토리' } } });
+  const state = { grant: [200, { access_token: 'mal-token' }], covers: [], drive: () => null, onPut: () => {}, offset: 0, held: false };
+  const reply = (code, body) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body) });
+  const clock = vm.runInContext('Date', env.context), real = Date.now; clock.now = () => real() + state.offset;
+  env.context.LockService = { getScriptLock: () => ({ tryLock: () => { assert.equal(state.held, false, '잠금 안에서 또 잠그지 않는다'); return state.held = true; }, releaseLock() { state.held = false; } }) };
+  env.context.UrlFetchApp.fetch = (url, options = {}) => {
+    const auth = options.headers?.Authorization;
+    if (url === 'https://oauth2.googleapis.com/token') { assert.deepEqual({ ...options.payload }, { ...MAL_KEY, grant_type: 'refresh_token' }); return reply(...state.grant); }
+    if (url.startsWith('https://www.googleapis.com/drive/v3/files/')) { assert.equal(auth, 'Bearer owner-token'); assert.equal(state.held, false); return state.drive() || mal.file(url, options); }
+    if (url === 'https://api.cloudinary.com/v1_1/mycloud/image/upload') { state.covers.push(options.payload.public_id); return reply(200, { secure_url: `https://res.cloudinary.com/mycloud/image/upload/v1/${options.payload.public_id}.png` }); }
+    if (auth === 'Bearer mal-token') { assert.equal(state.held, false, '올리는 동안 다른 저장을 막지 않는다'); if (options.method === 'put' && options.payload) state.onPut(); return mal.fetch(url, options); }
+    return hikary(url, options);
+  };
+  const card = { title: '바다가 사라진다면?', description: '설명 본문', tags: ['말랑이 스토리', '바다'], shorts: { title: '배는 어디로 갈까? #바다', description: '쇼츠 설명', tags: ['바다'] } };
+  const final = name => ({ name, folders: [{ name: '소통' }, { name: '완료', files: [{ name: `${name}-본편.mp4`, size: 100e6 }, { name: `${name}-쇼츠.mp4`, size: 100e6 }, { name: `${name}-썸네일.png`, size: 1.4e6 }, { name: `${name}-쇼츠-썸네일.png`, size: 9e5 }, { name: 'upload.json', text: JSON.stringify(card) }, { name: 'desktop.ini', text: 'x' }] }] });
+  const drive = fakeDrive({ name: '내 드라이브', folders: [{ name: '[개인자료]', folders: [{ name: 'SNS Content Manager', folders: [{ name: '말랑이스토리', folders: [final('EP12-앞편'), final('EP13-바다'), final('EP999-시험')] }] }] }] });
+  env.context.DriveApp = drive; env.props.set('YOUTUBE_MALANG', JSON.stringify(MAL_KEY));
+  const call = (action, payload, token) => JSON.parse(env.context.doPost({ postData: { contents: JSON.stringify({ action, payload, ...(token !== undefined && { token }) }) } }).text);
+  const publish = change => call('longformPublish', { ep: 13, at: MAL_AT, parts: ['main', 'shorts'], code: CODE, ...change });
+  const parts = (ep = 13) => call('longformUpload', { ep }).data.parts, states = ep => Object.values(parts(ep)).map(part => part.state);
+  const folder = drive.root.folders[0].folders[0].folders[0].folders[1].folders[1];
+  const row = () => { const found = env.context.readLongformSheet_().find(item => item.ep === 13); return found && [found.stage, found.publishAt, found.videoLink, found.shortsLink, found.thumbUrl]; };
+  const processed = () => mal.videos.forEach(video => { video.processingDetails.processingStatus = 'succeeded'; });
+  return { ...base, env, mal, state, call, publish, parts, states, folder, row, processed, card, run: () => env.context.syncPublishing() };
+}
+test('v2.32.0 롱폼: 게시는 맡기기만 하고, 10분 일이 본편 → 쇼츠를 비공개 + 예약 시각으로 올려 롱폼 탭 · 썸네일까지 채우며, 공개되면 기록을 비운다', () => {
+  const { env, mal, state, publish, parts, states, row, processed, card, run, call, yt } = malangEnv();
+  for (const [ep, publishAt] of [[12, '2027-01-05 08:00'], [11, '2027-01-02 08:00']]) env.context.saveLongform_({ ep, publishAt });
+  const ready = call('longformUpload', { ep: 13 }).data; assert.equal(ready.last, '2027-01-05 08:00', '「게시」 창의 처음 날짜는 다른 편의 가장 늦은 공개일 다음'); assert.equal(call('longformUpload', { ep: 14 }).ok, false);
+  assert.deepEqual([ready.connected, ready.checks.map(item => item.why).join(''), ready.parts.main.note, ready.parts.main.title, ready.parts.shorts.state], [true, '', '100MB · 태그 2개', card.title, '']);
+  assert.equal(publish().ok, true); assert.deepEqual(states(), ['대기', '대기']); assert.equal(mal.sessions.size, 0, '누를 때는 올리지 않는다'); assert.equal(row(), undefined);
+  run();
+  assert.deepEqual([...mal.sessions.values()].map(item => [item.body.snippet.title, item.body.snippet.categoryId, item.body.status]), [card.title, card.shorts.title].map(title => [title, '27', { privacyStatus: 'private', selfDeclaredMadeForKids: false, containsSyntheticMedia: false, publishAt: '2099-01-09T23:00:00.000Z' }]));
+  assert.deepEqual(mal.puts.slice(0, 3), ['bytes 0-41943039/100000000', 'bytes 41943040-83886079/100000000', 'bytes 83886080-99999999/100000000'], '40MB씩');
+  assert.deepEqual(states(), ['예약됨', '예약됨']);
+  const cover = 'https://res.cloudinary.com/mycloud/image/upload/v1/hikary/longform/EP13.png', link = ['https://www.youtube.com/watch?v=vid00000001', 'https://www.youtube.com/shorts/vid00000002'];
+  assert.deepEqual(row(), ['예약', MAL_AT, ...link, cover]); assert.deepEqual(mal.thumbs, [], '처리가 끝나야 썸네일을 넣는다');
+  processed(); run(); assert.deepEqual(mal.thumbs, ['vid00000001', 'vid00000002']); assert.deepEqual(state.covers, ['hikary/longform/EP13', 'hikary/longform/EP13-shorts']);
+  const calls = mal.puts.length; mal.fault = () => assert.fail('다 끝난 예약은 공개 시각까지 묻지 않는다'); run(); assert.equal(mal.puts.length, calls); mal.fault = () => null;
+  state.offset = Date.parse('2099-01-10T08:05:00+09:00') - Date.now(); // the day has come
+  mal.videos.forEach(video => { Object.assign(video.status, { privacyStatus: 'public', publishAt: undefined }); video.snippet.publishedAt = '2099-01-09T23:00:03Z'; });
+  run(); assert.deepEqual(Object.keys(JSON.parse(env.props.get('LONGFORM_JOBS'))), ['spent'], '끝난 편은 기록을 비운다'); assert.deepEqual(row().slice(2), [...link, cover]);
+  env.context.saveLongform_({ ep: 13, stage: '공개' }); assert.deepEqual(states(), ['공개', '공개']); assert.match(publish({ at: '2099-02-01 08:00' }).error, /이미 「공개」/);
+  assert.equal(yt.sessions.size, 0, 'HikaryVibe에는 아무것도 올리지 않는다');
+});
+test('v2.32.0 롱폼: 같은 실행에서 HikaryVibe 쇼츠와 말랑이 스토리는 저마다 제 열쇠로만 올라간다', () => {
+  const { mal, publish, call, dueAt, entry, yt, run, states, env } = malangEnv();
+  const input = entry(); assert.equal(call('publish', { id: input.id, revision: input.revision, dueAt, code: CODE, platforms: ['youtube'] }).ok, true); assert.equal(publish().ok, true);
+  run(); assert.deepEqual([yt.sessions.size, mal.sessions.size], [1, 2]); assert.equal(entry().youtubePostId, 'vid00000001'); assert.deepEqual(states(), ['예약됨', '예약됨']);
+  assert.equal(vm.runInContext('YOUTUBE_AS', env.context), '', '말랑이 열쇠는 쓰고 나면 내려놓는다');
+});
+test('v2.32.0 롱폼: 어디서 끊겨도 같은 영상을 두 번 올리지 않는다', () => {
+  for (const lost of ['post videos', 'put videos']) for (let nth = 1; nth <= (lost.startsWith('put') ? 3 : 1); nth++) { // the answer is lost once: at the opening, after each part
+    const { mal, publish, run, states } = malangEnv(); publish({ parts: ['main'] }); let seen = 0;
+    mal.fault = step => step === lost && ++seen === nth ? 'lost' : null;
+    run(); assert.deepEqual(states(), [lost.startsWith('put') ? '올리는 중' : '대기', '']);
+    run(); assert.deepEqual([states()[0], mal.videos.size], ['예약됨', 1], `${lost} ${nth}`);
+  }
+  const { mal, publish, run, parts, states, card, state } = malangEnv();
+  mal.videos.set('handmade001', { snippet: { title: card.title }, status: { privacyStatus: 'private' } }); // a draft put up by hand
+  publish(); run(); assert.match(parts().main.error, /제목이 똑같은 영상이 이미/); assert.deepEqual(states(), ['오류', '예약됨']); assert.equal(mal.sessions.size, 1);
+  assert.match(publish().error, /쇼츠은\(는\) 이미 「예약됨」/, '올라간 것은 다시 맡기지 못한다');
+  mal.videos.delete('handmade001'); assert.equal(publish({ parts: ['main'] }).ok, true); run(); assert.deepEqual(states(), ['예약됨', '예약됨']);
+  // a run already going (or cut less than 7 minutes ago) keeps the next one out
+  const two = malangEnv(); two.publish(); const jobs = JSON.parse(two.env.props.get('LONGFORM_JOBS')); two.env.props.set('LONGFORM_JOBS', JSON.stringify({ ...jobs, busy: Date.now() + 60e3 }));
+  two.run(); assert.equal(two.mal.sessions.size, 0); two.state.offset = 61e3; two.run(); assert.equal(two.mal.videos.size, 2);
+});
+test('v2.32.0 롱폼: 4분이 넘으면 다음 실행이 이어서 올리고, 공개 5분 전까지 못 올리면 공개되지 않게 멈추며, 파일을 바꾸면 새로 올린다', () => {
+  const slow = malangEnv(); slow.publish({ parts: ['main'] }); slow.state.onPut = () => { slow.state.offset += 130e3; };
+  slow.run(); assert.deepEqual([slow.states()[0], slow.parts().main.percent, slow.parts().main.error], ['올리는 중', 83, '']);
+  slow.run(); assert.deepEqual([slow.states()[0], slow.mal.sessions.size, slow.mal.puts.at(-1)], ['예약됨', 1, 'bytes 83886080-99999999/100000000']);
+
+  const late = malangEnv(), soon = new Date(Date.now() + 70 * 60e3 + 9 * 3600e3).toISOString().slice(0, 16).replace('T', ' ');
+  assert.equal(late.publish({ at: soon, parts: ['main'] }).ok, true); late.state.offset = 66 * 60e3; late.run();
+  assert.deepEqual([late.states()[0], late.mal.sessions.size], ['오류', 0]); assert.match(late.parts().main.error, /공개 시각까지 다 올리지 못해서/);
+  const trouble = late.call('longforms', {}).data.episodes.find(item => item.ep === 13).upload; assert.deepEqual([trouble.text, /^본편: 공개 시각/.test(trouble.error)], ['게시 오류', true]);
+
+  const swap = malangEnv(); swap.publish({ parts: ['main'] }); let puts = 0; swap.mal.fault = step => step === 'put videos' && ++puts === 2 ? 'lost' : null; swap.run();
+  swap.folder.files[0].updated = '2026-12-30T20:00:00+09:00'; swap.run();
+  assert.deepEqual([swap.mal.sessions.size, swap.mal.videos.size, swap.states()[0]], [2, 1, '예약됨'], '끝나지 않은 자리는 영상이 아니다');
+});
+test('v2.32.0 롱폼 게시가 거절하는 것: 비밀번호 · EP12까지 · 1시간 안 남음 · 빠진 파일 · 다른 채널 · 끊긴 열쇠 — 열쇠와 올리는 주소는 어디에도 안 나온다', () => {
+  const { env, mal, state, publish, call, folder, run, states, parts, card } = malangEnv();
+  assert.match(publish({ code: 'no' }).error, /비밀번호/); assert.match(publish({ ep: 12 }).error, /이미 유튜브에/); assert.match(publish({ at: '2026-01-02 08:00' }).error, /1시간 뒤/);
+  for (const at of ['2099-02-30 08:00', '2099-01-10', '']) assert.match(publish({ at }).error, /날짜와 시간/); assert.match(publish({ parts: ['x'] }).error, /골라/);
+  const json = folder.files[4], text = json.text; let stamp = 0; const write = value => { json.text = JSON.stringify(value); json.updated = `2026-12-30T10:00:${10 + stamp++}+09:00`; };
+  for (const [change, why] of [[{ title: 'ㄱ'.repeat(101) }, /100자/], [{ tags: [] }, /비어/], [{ description: '<b>' }, /< >/], [{ tags: ['가'.repeat(499), '나'] }, /500자/], [{ title: card.shorts.title }, /똑같아요/], [{ shorts: undefined }, /쇼츠 제목/]]) { write({ ...card, ...change }); assert.match(publish().error, why); }
+  json.text = '{'; json.updated = '2026-12-30T11:00:00+09:00'; assert.match(publish().error, /읽지 못했어요/); json.text = text; json.updated = '2026-12-30T12:00:00+09:00';
+  const shorts = folder.files.splice(1, 1); assert.match(publish().error, /쇼츠 영상: 아직 없어요/); assert.deepEqual(call('longformUpload', { ep: 13 }).data.checks.map(item => !!item.why), [false, false, true, false, false]); folder.files.push(...shorts, { ...shorts[0] });
+  assert.match(publish().error, /2개예요/); folder.files.pop();
+  const own = mal.channel; mal.channel = { id: 'UCother', snippet: { title: '다른 채널' } }; assert.match(publish().error, /말랑이 스토리가 아니에요 \(다른 채널\)/); mal.channel = own;
+  env.props.set('YOUTUBE_MALANG', '"잘못 붙여 넣음"'); assert.match(publish().error, /열쇠가 없어요/); assert.equal(call('longformUpload', { ep: 13 }).data.connected, false); env.props.set('YOUTUBE_MALANG', JSON.stringify(MAL_KEY));
+  assert.deepEqual([mal.sessions.size, env.props.get('LONGFORM_JOBS')], [0, undefined], '거절한 것은 아무것도 남기지 않는다');
+  publish(); mal.channel = { id: 'UCR_1QiafbgzUTqjSMNhKhjQ', snippet: { title: 'HikaryVibe' } }; run(); assert.deepEqual([states().join(), mal.sessions.size], ['오류,오류', 0], '올리기 직전에도 채널을 다시 본다'); mal.channel = own;
+  publish(); state.grant = [503, {}]; run(); assert.deepEqual(states(), ['대기', '대기']); assert.match(parts().main.error, /503.*10분 뒤에/);
+  assert.match(call('longforms', {}).data.episodes.find(item => item.ep === 13).upload.text, /늦어지고/);
+  state.grant = [400, { error: 'invalid_grant' }]; run(); assert.deepEqual(states(), ['오류', '오류']); assert.match(parts().shorts.error, /^말랑이 스토리 허용이 끊겼어요\. 루미에게 「말랑이 열쇠 다시」라고 말해 주세요\.$/);
+  state.grant = [200, { access_token: 'mal-token' }]; publish(); mal.fault = step => step === 'put videos' ? 'lost' : null; run();
+  const said = JSON.stringify([call('longformUpload', { ep: 13 }), call('longforms', {}), call('longform', { ep: 13 }), call('status')]); assert.doesNotMatch(said, /secret|mal-token|upload_id/); assert.match(env.props.get('LONGFORM_JOBS'), /upload_id/);
+});
+test('v2.32.0 롱폼 올린 뒤: 스튜디오에서 옮긴 시각은 따라가고, 지우면 오류 뒤 다시 게시할 수 있으며, 썸네일을 못 넣어도 예약은 산다', () => {
+  const { mal, state, publish, run, states, parts, row, processed, env, call } = malangEnv(); publish(); run();
+  mal.videos.get('vid00000001').status.publishAt = '2099-01-11T23:00:00Z'; processed(); mal.fault = (step, refuse) => step === 'post thumbnails/set' ? refuse(403, 'forbidden', 'no thumbnails') : null; run();
+  assert.deepEqual([row()[1], parts().main.at, states().join()], ['2099-01-12 08:00', '2099-01-12 08:00', '예약됨,예약됨']); assert.match(parts().main.error, /썸네일을 못 넣었어요 \(예약은 그대로예요\)/);
+  assert.equal(call('longforms', {}).data.episodes.find(item => item.ep === 13).upload.text, '확인할 것이 있어요');
+  mal.fault = () => null; mal.videos.delete('vid00000002'); state.offset = Date.parse('2099-01-10T08:05:00+09:00') - Date.now(); run();
+  assert.deepEqual(states(), ['예약됨', '오류']); assert.match(parts().shorts.error, /찾지 못했어요/); assert.equal(publish({ parts: ['shorts'], at: '2099-01-12 08:00' }).ok, true, '우리 링크가 롱폼 탭에 남아 있어도 다시 올릴 수 있다');
+  env.context.saveLongform_({ ep: 13, shortsLink: 'https://youtu.be/byhandvideo' }); run(); // the job goes on: it was asked for
+  assert.equal(states()[1], '예약됨');
+});
+test('v2.32.0 롱폼 시험 편 EP999는 공개 시각 없이 비공개로만 올라가고 롱폼 탭에 안 적히며, 점검은 도구만 할 수 있고 아무것도 올리지 않는다', () => {
+  const { env, mal, publish, run, states, processed, call } = malangEnv();
+  assert.deepEqual(call('longformCheck', { ep: 12 }).data, { channel: '말랑이 스토리', size: 100e6, read: 41943040 }); assert.equal(mal.sessions.size, 0);
+  assert.match(env.context.checkLongformUpload_.toString(), /who !== 'tool'/); assert.throws(() => env.context.checkLongformUpload_({ ep: 12 }, 'session'), /등록 도구/);
+  assert.equal(publish({ ep: 999 }).ok, true); run(); processed(); run();
+  assert.deepEqual([...mal.videos.values()].map(video => [video.status.privacyStatus, video.status.publishAt]), [['private', undefined], ['private', undefined]]);
+  assert.deepEqual([states(999).join(), mal.thumbs.length, env.context.readLongformSheet_().length], ['예약됨,예약됨', 2, 0]);
+});
+test('v2.32.0 롱폼: 계속 실패해도 하루 30분까지만 쓰고(쇼츠와 같은 트리거), 다음 날 그 자리에서 이어 올리며, 쉬는 동안에도 공개 5분 전에는 멈춘다', () => {
+  for (const cut of [false, true]) { // each try costs 2 minutes and is refused — or the whole run is cut at 6 minutes and never says so
+    const { env, mal, state, publish, run, states, parts } = malangEnv(), at = text => { state.offset = Date.parse(text) - Date.now(); }; publish({ parts: ['main'] });
+    let bad = true, puts = 0, sent = false; state.onPut = () => { puts++; sent = true; if (bad) state.offset += 120e3; };
+    mal.fault = (step, refuse) => { const now = bad && sent && step === 'put videos'; sent = false; return now ? refuse(503, 'backendError', 'busy') : null; };
+    at('2098-12-01T00:05:00+09:00');
+    for (let i = 0; i < 100; i++) { run(); state.offset += 480e3; if (cut) { const jobs = JSON.parse(env.props.get('LONGFORM_JOBS')); env.props.set('LONGFORM_JOBS', JSON.stringify({ ...jobs, busy: 1 })); } }
+    assert.equal(puts, cut ? 4 : 15); assert.match(parts().main.error, /30분.*내일 이어서/); assert.equal(states()[0], '올리는 중');
+    bad = false; at('2098-12-02T00:05:00+09:00'); run(); assert.deepEqual([states()[0], mal.sessions.size, mal.videos.size], ['예약됨', 1, 1]);
+  }
+  const { env, state, publish, run, states } = malangEnv(); publish({ parts: ['main'] }); state.offset = Date.parse('2099-01-10T07:56:00+09:00') - Date.now();
+  env.props.set('LONGFORM_JOBS', JSON.stringify({ ...JSON.parse(env.props.get('LONGFORM_JOBS')), spent: { day: '2099-01-10', ms: 31 * 60e3 } })); run(); assert.equal(states()[0], '오류');
 });

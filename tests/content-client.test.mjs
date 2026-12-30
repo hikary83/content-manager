@@ -4,26 +4,26 @@ import vm from 'node:vm';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {save,video,draft,shrinkVideo,defaults,requestAdd,template,request,threadsText,threadsFiles,threadsCheck,threadsUpload} from '../tools/register.mjs';
 // Point the default endpoint at a test address so no test can reach the real server.
 const code = fs.readFileSync(new URL('../docs/js/config.js',import.meta.url),'utf8').replace(/apiUrl: '[^']*'/,"apiUrl: 'https://script.google.com/macros/s/test-default/exec'");
 function client(fetch,signal=AbortSignal) { const logs=[]; const window={}; const context=vm.createContext({window,fetch,crypto:{randomUUID},performance,AbortSignal:signal,setTimeout,console:{info:(...values)=>logs.push(values)}});vm.runInContext(code,context);return {api:window.HikaryApi,logs}; }
 const timeoutError=()=>Object.assign(new Error('timeout'),{name:'TimeoutError'});
-test('v3.15.1 읽기 8개는 멈추면 20초씩 최대 3번 · 쓰기 · 게시 · 쿠팡은 60초 한 번 · 서버가 답한 실패는 다시 안 보냄',async()=>{
+test('v3.15.1 읽기 9개는 멈추면 20초씩 최대 3번 · 쓰기 · 게시 · 쿠팡은 60초 한 번 · 서버가 답한 실패는 다시 안 보냄',async()=>{
   const waits=[],signal={timeout:ms=>{waits.push(ms);return AbortSignal.timeout(ms);}};let calls=0;
   let env=client(async()=>++calls===1?Promise.reject(timeoutError()):{ok:true,json:async()=>({ok:true,data:{entries:[]}})},signal);
   assert.deepEqual(await env.api.request('list'),{entries:[]},'첫 번째가 멈춰도 두 번째에 온다');assert.equal(calls,2);assert.deepEqual(waits,[20000,20000]);
   calls=0;env=client(async()=>{calls++;return {ok:false,status:500};});
   await assert.rejects(()=>env.api.request('status'),/서버 응답 오류 \(500\)/);assert.equal(calls,3,'500은 세 번까지');
-  for(const action of ['save','delete','publish','request','settingsUpdate','products','link','report']){
+  for(const action of ['save','delete','publish','longformPublish','request','settingsUpdate','products','link','report']){
     calls=0;waits.length=0;env=client(async()=>{calls++;throw timeoutError();},signal);
     await assert.rejects(()=>env.api.request(action));assert.equal(calls,1,action+'는 한 번만');assert.deepEqual(waits,[60000]);
   }
   calls=0;env=client(async()=>{calls++;return {ok:true,json:async()=>({ok:false,error:'로그인이 필요해요.'})};});
   await assert.rejects(()=>env.api.request('list'),/로그인이 필요해요/);assert.equal(calls,1,'서버가 답한 실패');
-  assert.match(code,/const READS = \['status', 'list', 'requests', 'studies', 'longforms', 'longform', 'longformDoc', 'sotong'\];/);
+  assert.match(code,/const READS = \['status', 'list', 'requests', 'studies', 'longforms', 'longform', 'longformDoc', 'sotong', 'longformUpload'\];/);
 });
 test('v3.15.1 등록 도구: 멈춤 · 500 · 읽을 수 없는 답은 45초씩 최대 3번 · 스터디 분석은 한 번만 · 서버가 답한 실패는 다시 안 보냄',async()=>{
   const quiet=console.error;console.error=()=>{};
@@ -45,8 +45,8 @@ test('API 요청은 기본 주소로 키·접속 코드 없이 요청 ID만 본�
 test('저장·삭제 시간초과는 자동 재요청하지 않고 반영 여부 확인을 안내한다',async()=>{
   let calls=0;const env=client(async()=>{calls++;const error=new Error('timeout');error.name='TimeoutError';throw error;});
   await assert.rejects(()=>env.api.request('save'),/반영됐는지 확인/);await assert.rejects(()=>env.api.request('delete'),/반영됐는지 확인/);
-  await assert.rejects(()=>env.api.request('publish'),/반영됐는지 확인/); // v2.8.0: a lost publish reply must not invite a second post
-  assert.equal(calls,3);assert.equal(env.api.isBusy(),false);
+  await assert.rejects(()=>env.api.request('publish'),/반영됐는지 확인/);await assert.rejects(()=>env.api.request('longformPublish'),/반영됐는지 확인/); // v2.8.0: a lost publish reply must not invite a second post
+  assert.equal(calls,4);assert.equal(env.api.isBusy(),false);
 });
 test('v2.9.0 로그인하면 세션을 저장해 다음 요청에 붙이고, 세션이 끝났다는 답이면 지우고 알린다',async()=>{
   const store=()=>{const map=new Map();return {map,getItem:key=>map.get(key)??null,setItem:(key,value)=>map.set(key,String(value)),removeItem:key=>map.delete(key)};};
@@ -221,7 +221,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.18\.0"><\/script><script src="js\/app\.js\?v=3\.18\.0">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.19\.0"><\/script><script src="js\/app\.js\?v=3\.19\.0">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -412,4 +412,185 @@ test('v3.17.2 월간 칸의 상품 줄은 ✎ 창(롱폼은 EP 화면)을 열고
   assert.match(app,/const cell = button\('', click => \{ const mini = click\.target\.closest\('\.mini'\); selectedDay = day; renderCalendar\(\); mini\?\.open\(\); \}/);
   assert.match(app,/const mini = element\('span', `mini /,'줄은 span — 버튼 안에 버튼을 넣지 않는다');
   assert.match(app,/mini\.open = event\.long \? \(\) => \{ location\.hash = `#longform\/\$\{event\.long\.ep\}`; \} : \(\) => openDetail\(event\.row\);/);
+});
+
+// ── tools/longform-upload.mjs (2026-12-30): 말랑이 스토리 본편 · 쇼츠를 이 PC에서 유튜브로. 유튜브는 모두 가짜 응답이에요.
+const MALANG = 'UCF0h5zdcpsJAx7m4wITKscA', EP13_AT = '2027-01-09 08:00', EP13_NOW = Date.parse('2027-01-07T10:00:00+09:00');
+const EP13_CARD = { title: '열세 번째 이야기', description: '첫 줄\n둘째 줄', tags: ['말랑이 스토리', '실화'], shorts: { title: '열세 번째 이야기 #말랑이스토리', description: '본편에서 이어져요.', tags: ['실화'] } };
+function longformDesk({ card = EP13_CARD, mainBytes = 3000 } = {}) { // a final folder and a ~/.hikary-youtube of its own
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'hikary-longform-')), root = path.join(base, 'final'), home = path.join(base, 'home'), folder = path.join(root, 'EP13-시험');
+  fs.mkdirSync(folder, { recursive: true }); fs.mkdirSync(home);
+  for (const [name, bytes] of [['본편.mp4', mainBytes], ['쇼츠.mp4', 500], ['썸네일.png', 20], ['쇼츠-썸네일.png', 30]]) { const file = path.join(folder, 'EP13-시험-' + name); fs.writeFileSync(file, ''); fs.truncateSync(file, bytes); }
+  if (card) fs.writeFileSync(path.join(folder, 'upload.json'), '\uFEFF' + JSON.stringify(card));
+  fs.writeFileSync(path.join(home, 'client.json'), JSON.stringify({ installed: { client_id: 'cid', client_secret: 'SECRET-c' } })); fs.writeFileSync(path.join(home, 'token.json'), JSON.stringify({ refresh_token: 'SECRET-r' }));
+  return { base, root, home, folder, state: () => JSON.parse(fs.readFileSync(path.join(home, 'EP13.json'), 'utf8')), done: () => fs.rmSync(base, { recursive: true, force: true }) };
+}
+// YouTube as its docs say: a session holds the bytes it has, answers 308 + Range, and makes its one video with the last byte.
+function longformTube({ channel = MALANG, onChannel = [], fault = () => {}, processing = 1 } = {}) {
+  const tube = { sessions: {}, videos: {}, puts: [], calls: 0, polls: 0 };
+  const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
+  tube.fetcher = async (url, options = {}) => {
+    tube.calls++; url = String(url); const range = options.headers?.['Content-Range'] || '';
+    if (url.startsWith('https://oauth2.googleapis.com/token')) { tube.asked = Object.fromEntries(options.body); return json(tube.tokenAnswer || { access_token: 'SECRET-a', expires_in: 3600 }); }
+    assert.equal(options.headers.Authorization, 'Bearer SECRET-a');
+    if (url.includes('/youtube/v3/channels?')) return json({ items: [{ id: channel, snippet: { title: channel === MALANG ? '말랑이 스토리' : 'HikaryVibe' } }] });
+    if (url.includes('/playlistItems?')) return json({ items: [...onChannel, ...Object.values(tube.videos)].map(video => ({ snippet: { title: video.snippet.title, resourceId: { videoId: video.id } }, status: { privacyStatus: 'private' } })) });
+    if (url.includes('/thumbnails/set?')) { const id = new URL(url).searchParams.get('videoId'); tube.videos[id].thumb = options.body.size; return json({}); }
+    if (url.includes('/youtube/v3/videos?part=')) { tube.polls++; return json({ items: Object.values(tube.videos).map(video => ({ ...video, processingDetails: { processingStatus: tube.polls > processing ? 'succeeded' : 'processing' } })) }); }
+    if (url.includes('uploadType=resumable')) { const uri = 'https://www.googleapis.com/upload/session/SECRET-u' + (Object.keys(tube.sessions).length + 1); tube.sessions[uri] = { meta: JSON.parse(options.body), size: Number(options.headers['X-Upload-Content-Length']), has: 0 }; return json({}, 200, { location: uri }); }
+    const session = tube.sessions[url]; assert.ok(session, '모르는 주소: ' + url); tube.puts.push(range);
+    if (session.gone) return json({ error: { message: 'gone' } }, 404);
+    const before = fault(tube.puts.length, session, 'before'); if (before) throw before;
+    const part = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
+    if (part) { assert.equal(Number(part[1]), session.has, '받은 데서부터 이어 보내요'); assert.equal(options.body.size, part[2] - part[1] + 1); assert.equal(Number(part[3]), session.size); session.has = Number(part[2]) + 1; } else assert.equal(range, `bytes */${session.size}`);
+    if (session.has === session.size && !session.id) { session.id = 'video' + String(Object.keys(tube.videos).length + 1).padStart(6, '0'); tube.videos[session.id] = { id: session.id, ...session.meta, status: { ...session.meta.status, uploadStatus: 'uploaded' } }; }
+    const after = fault(tube.puts.length, session, 'after'); if (after) throw after;
+    return session.id ? json(tube.videos[session.id], 201) : json({}, 308, session.has ? { range: `bytes=0-${session.has - 1}` } : {});
+  };
+  return tube;
+}
+test('롱폼 올리기 준비: 비공개 · 예약 시각 · 교육 · 한국어 · 아동용 아님 · AI 아니요, 보내기 전에 막는 것들', async () => {
+  const { prepare, tagsLength } = await import('../tools/longform-upload.mjs');
+  const desk = longformDesk();
+  try {
+    const go = (ep = '13', at = EP13_AT, now = EP13_NOW) => prepare(ep, at, { root: desk.root, now }), card = path.join(desk.folder, 'upload.json');
+    const plan = go(); assert.deepEqual(plan.parts.map(part => [part.key, path.basename(part.video), path.basename(part.thumb)]), [['main', 'EP13-시험-본편.mp4', 'EP13-시험-썸네일.png'], ['shorts', 'EP13-시험-쇼츠.mp4', 'EP13-시험-쇼츠-썸네일.png']]);
+    assert.deepEqual(plan.parts[0].body, { snippet: { title: EP13_CARD.title, description: EP13_CARD.description, tags: EP13_CARD.tags, categoryId: '27', defaultLanguage: 'ko', defaultAudioLanguage: 'ko' }, status: { privacyStatus: 'private', publishAt: '2027-01-08T23:00:00.000Z', selfDeclaredMadeForKids: false, containsSyntheticMedia: false } });
+    assert.equal(plan.parts[1].body.snippet.title, EP13_CARD.shorts.title);
+    for (const ep of ['1', '12', '012']) assert.throws(() => go(ep), /이미 유튜브에 올라가 있어요/, ep);
+    for (const ep of ['EP13', '0', '', undefined]) assert.throws(() => go(ep ?? 'x'), /편 번호/); assert.throws(() => go('14'), /폴더가 0개/);
+    for (const at of ['2027-01-09', '01-09 08:00', '2027-01-09 8:00', '2027-02-30 08:00', '2027-01-09 25:00', '내일']) assert.throws(() => go('13', at), /공개일은/, at);
+    assert.throws(() => prepare('13', undefined, { root: desk.root, now: EP13_NOW }), /공개일은/);
+    assert.throws(() => go('13', '2027-01-07 09:59'), /지났거나/); assert.throws(() => go('13', '2027-01-07 10:29'), /30분도/); go('13', '2027-01-07 10:30');
+    const wrong = (change, why) => { fs.writeFileSync(card, JSON.stringify({ ...EP13_CARD, ...change })); assert.throws(() => go(), why); };
+    wrong({ title: '가'.repeat(101) }, /본편 제목이 100자/); wrong({ description: 'a <b>' }, /< >/); wrong({ tags: [] }, /tags를 채워/); wrong({ tags: '말랑이' }, /tags를 채워/); wrong({ shorts: undefined }, /쇼츠 title/);
+    wrong({ tags: Array(60).fill('여덟글자태그예요') }, /500자/); wrong({ shorts: { ...EP13_CARD.shorts, title: EP13_CARD.title } }, /똑같아요/); assert.equal(tagsLength(['a b', 'cd']), 5 + 1 + 2);
+    fs.writeFileSync(card, '{'); assert.throws(() => go(), /JSON 모양/); fs.rmSync(card); assert.throws(() => go(), /upload\.json이 없어요/); fs.writeFileSync(card, JSON.stringify(EP13_CARD));
+    fs.rmSync(path.join(desk.folder, 'EP13-시험-쇼츠.mp4')); assert.throws(() => go(), /쇼츠\.mp4」이 0개/);
+  } finally { desk.done(); }
+});
+async function longformRun(desk, tube, extra = {}) {
+  const { prepare, upload } = await import('../tools/longform-upload.mjs');
+  const logs = [], reserved = []; const plan = prepare('13', extra.at || EP13_AT, { root: desk.root, now: EP13_NOW });
+  const run = upload(plan, { home: desk.home, fetcher: tube.fetcher, reserve: async (...args) => { reserved.push(args); return { file: 'x' }; }, pause: async () => {}, log: line => logs.push(line), ...extra });
+  const result = await run.then(done => ({ done }), error => ({ error }));
+  assert.doesNotMatch(logs.join('\n') + (result.error?.message || '') + JSON.stringify(result.done || ''), /SECRET/, '토큰 · 올리는 주소는 안 나와요');
+  assert.ok(!fs.existsSync(path.join(desk.home, 'EP13.json.lock')), '자물쇠를 풀어요');
+  return { ...result, logs, reserved };
+}
+test('롱폼 올리기: 본편 · 쇼츠 · 썸네일 · 롱폼 탭까지, 자리는 첫 바이트 전에 적고, 다시 돌려도 새로 올리지 않는다', async () => {
+  const desk = longformDesk(); let first;
+  const tube = longformTube({ processing: 2, fault: (n, session, when) => { if (n === 1 && when === 'before') first = desk.state(); } });
+  try {
+    const { done, reserved } = await longformRun(desk, tube);
+    assert.equal(first.main.uri, 'https://www.googleapis.com/upload/session/SECRET-u1'); assert.equal(first.at, EP13_AT);
+    assert.deepEqual(done, { videos: [{ name: '본편', id: 'video000001', thumb: true }, { name: '쇼츠', id: 'video000002', thumb: true }], problems: [] });
+    assert.equal(tube.videos.video000001.thumb, 20); assert.equal(tube.videos.video000002.thumb, 30); assert.equal(tube.polls, 3, '쇼츠 썸네일은 처리가 끝난 뒤');
+    assert.equal(tube.videos.video000001.status.publishAt, '2027-01-08T23:00:00.000Z'); assert.deepEqual(reserved, [['13', EP13_AT]]);
+    assert.deepEqual(desk.state(), { main: { id: 'video000001', thumb: true }, shorts: { id: 'video000002', thumb: true }, at: EP13_AT });
+    const again = await longformRun(desk, tube); assert.deepEqual(again.done, done); assert.equal(Object.keys(tube.sessions).length, 2); assert.equal(tube.puts.length, 2);
+    const moved = await longformRun(desk, tube, { at: '2027-01-10 08:00' }); assert.match(moved.error.message, /이미 올렸어요.*스튜디오에서/); assert.equal(Object.keys(tube.sessions).length, 2);
+  } finally { desk.done(); }
+});
+test('롱폼 올리기: 끊기면 받은 데서 잇고, 마지막 답을 잃거나 프로그램이 꺼져도 영상은 하나', async () => {
+  const MB = 1024 * 1024, cut = new TypeError('fetch failed https://www.googleapis.com/upload/session/SECRET-u1');
+  for (const [name, fault] of [['보내다가', (n, s, when) => n === 2 && when === 'before' && cut], ['마지막 답을 잃음', (n, s, when) => n === 2 && when === 'after' && cut]]) {
+    const desk = longformDesk({ mainBytes: 40 * MB }), tube = longformTube({ fault });
+    try {
+      const { done } = await longformRun(desk, tube); assert.equal(done.problems.length, 0, name); assert.equal(Object.keys(tube.videos).length, 2, name); assert.equal(Object.keys(tube.sessions).length, 2, name);
+      assert.deepEqual(tube.puts.slice(0, 3), [`bytes 0-${32 * MB - 1}/${40 * MB}`, `bytes ${32 * MB}-${40 * MB - 1}/${40 * MB}`, `bytes */${40 * MB}`], name);
+    } finally { desk.done(); }
+  }
+  const desk = longformDesk({ mainBytes: 40 * MB }); let down = true; const tube = longformTube({ fault: (n, s, when) => down && n >= 2 && when === 'after' && cut });
+  try {
+    const { error } = await longformRun(desk, tube); assert.match(error.message, /연결이 끊겼어요.*이어서/); assert.ok(desk.state().main.uri);
+    down = false; const { done } = await longformRun(desk, tube); assert.equal(done.videos[0].id, 'video000001'); assert.equal(Object.keys(tube.videos).length, 2, '꺼졌다 켜도 다시 올리지 않아요');
+  } finally { desk.done(); }
+});
+test('롱폼 올리기: 다른 채널 · 이미 있는 제목 · 없어진 자리 · 돌고 있는 일이면 올리지 않고 멈춘다', async () => {
+  let desk = longformDesk(), tube = longformTube({ channel: 'UCother' });
+  try {
+    const wrong = await longformRun(desk, tube); assert.match(wrong.error.message, /「말랑이 스토리」가 아니에요 \(HikaryVibe\)/); assert.equal(tube.calls, 2); assert.equal(wrong.reserved.length, 0); assert.ok(!fs.existsSync(path.join(desk.home, 'EP13.json')));
+    tube = longformTube({ onChannel: [{ id: 'handmade001', snippet: { title: EP13_CARD.shorts.title } }] });
+    const twin = await longformRun(desk, tube); assert.match(twin.error.message, /쇼츠: 제목이 똑같은 영상이 이미/); assert.equal(Object.keys(tube.sessions).length, 0, '본편도 안 올려요');
+    // the session is gone and the channel does not show the video: stop, and only the next run starts anew
+    const cut = new TypeError('fetch failed'); tube = longformTube({ fault: (n, session, when) => { if (n === 1 && when === 'before') { session.gone = true; return cut; } } });
+    const gone = await longformRun(desk, tube); assert.match(gone.error.message, /자리가 없어졌고/); assert.equal(Object.keys(tube.sessions).length, 1);
+    const anew = await longformRun(desk, tube); assert.equal(anew.done.problems.length, 0); assert.equal(Object.keys(tube.videos).length, 2);
+  } finally { desk.done(); }
+  desk = longformDesk();
+  try { // gone, but it had finished: found by its title
+    const cut = new TypeError('fetch failed'); tube = longformTube({ fault: (n, session, when) => { if (n === 1 && when === 'after') { session.gone = true; return cut; } } });
+    const found = await longformRun(desk, tube); assert.equal(found.done.videos[0].id, 'video000001'); assert.equal(Object.keys(tube.sessions).length, 2);
+  } finally { desk.done(); }
+  desk = longformDesk();
+  try {
+    const { prepare, upload } = await import('../tools/longform-upload.mjs'), lock = path.join(desk.home, 'EP13.json.lock'), plan = prepare('13', EP13_AT, { root: desk.root, now: EP13_NOW }); tube = longformTube();
+    fs.writeFileSync(lock, String(process.pid)); await assert.rejects(upload(plan, { home: desk.home, fetcher: tube.fetcher }), /이미 돌고 있어요/); assert.equal(tube.calls, 0); assert.ok(fs.existsSync(lock));
+    fs.writeFileSync(lock, ''); assert.equal((await longformRun(desk, tube)).done.problems.length, 0, '꺼진 일이 남긴 자물쇠는 치워요');
+  } finally { desk.done(); }
+});
+test('롱폼 올리기: 올린 뒤의 문제(롱폼 탭 · 썸네일 · 예약 시각)는 영상을 두고 알려 준다', async () => {
+  const desk = longformDesk(), tube = longformTube({ processing: 0 }), real = tube.fetcher;
+  tube.fetcher = async (url, options) => {
+    if (String(url).includes('/thumbnails/set?')) return new Response(JSON.stringify({ error: { message: 'no permission', errors: [{ reason: 'forbidden' }] } }), { status: 403 });
+    const answer = await real(url, options); if (!String(url).includes('/v3/videos?part=')) return answer;
+    const body = await answer.json(); body.items[0].status = { ...body.items[0].status, privacyStatus: 'public', publishAt: undefined }; return new Response(JSON.stringify(body));
+  };
+  try {
+    const { done } = await longformRun(desk, tube, { reserve: async () => { throw new Error('서버 오류'); } }); const text = done.problems.join('\n');
+    assert.match(text, /롱폼 탭에 못 적었어요 \(서버 오류\).*longform-reserve 13 "2027-01-09 08:00"/); assert.match(text, /본편 썸네일이 안 들어갔어요 \(유튜브 오류: no permission \(forbidden\)\)/); assert.match(text, /본편: 비공개가 아니에요 \(public\) · 공개 예약이/);
+    assert.equal(tube.polls, 1, '거절된 썸네일을 30분 기다리지 않아요'); assert.equal(desk.state().main.id, 'video000001');
+  } finally { desk.done(); }
+});
+test('롱폼 허용(login): 이 PC로만 돌아오고(state · PKCE), 말랑이 스토리가 아니면 토큰을 남기지 않는다', async () => {
+  const { login } = await import('../tools/longform-upload.mjs'); const desk = longformDesk(), token = path.join(desk.home, 'token.json'), given = path.join(desk.base, 'client_secret_x.json');
+  const both = 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly'; let page, asked, seen;
+  const visit = (extra = {}) => url => { seen = answerIn(url, extra); }, answerIn = async (url, extra) => { asked = new URL(url).searchParams; const back = asked.get('redirect_uri'); assert.match(back, /^http:\/\/127\.0\.0\.1:\d+$/); assert.ok(new URL(back).port >= 49152, '브라우저가 막는 포트를 피해요'); assert.equal((await fetch(back + '/?code=c&state=other')).status, 404); page = await (await fetch(`${back}/?${new URLSearchParams({ code: 'c', state: asked.get('state'), ...extra })}`)).text(); };
+  const run = async (tube, answer, open = visit()) => { tube.tokenAnswer = { access_token: 'SECRET-a', expires_in: 3600, refresh_token: 'SECRET-new', scope: both, ...answer }; return login(undefined, { home: desk.home, fetcher: tube.fetcher, open }); };
+  try {
+    fs.rmSync(token); fs.rmSync(path.join(desk.home, 'client.json')); await assert.rejects(login(undefined, { home: desk.home, open: assert.fail }), /클라이언트 JSON이 없어요/);
+    fs.writeFileSync(given, JSON.stringify({ web: { client_id: 'w' } })); await assert.rejects(login(given, { home: desk.home, open: assert.fail }), /데스크톱 앱/); assert.ok(fs.existsSync(given));
+    await assert.rejects(run(longformTube(), {}), /클라이언트 JSON이 없어요/);
+    fs.writeFileSync(given, JSON.stringify({ installed: { client_id: 'cid', client_secret: 'SECRET-c' } }));
+    const tube = longformTube({ onChannel: [{ id: 'handmade001', snippet: { title: 'EP12' } }] }); tube.tokenAnswer = { access_token: 'SECRET-a', expires_in: 3600, refresh_token: 'SECRET-new', scope: both };
+    const uploads = await login(given, { home: desk.home, fetcher: tube.fetcher, open: visit() });
+    assert.deepEqual(uploads, [{ id: 'handmade001', title: 'EP12', hidden: true }]); assert.ok(!fs.existsSync(given), '받은 파일은 옮겨요'); assert.equal(JSON.parse(fs.readFileSync(token, 'utf8')).refresh_token, 'SECRET-new');
+    await seen; assert.match(page, /연결됐어요/); assert.doesNotMatch(page, /SECRET/); assert.equal(asked.get('scope'), both); assert.equal(asked.get('access_type'), 'offline'); assert.equal(asked.get('code_challenge_method'), 'S256');
+    assert.equal(createHash('sha256').update(tube.asked.code_verifier).digest('base64url'), asked.get('code_challenge')); assert.equal(tube.asked.redirect_uri, asked.get('redirect_uri'));
+    fs.rmSync(token);
+    await assert.rejects(run(longformTube({ channel: 'UCother' }), {}), /말랑이 스토리」가 아니에요/); await assert.rejects(run(longformTube(), { scope: both.split(' ')[0] }), /모두 체크/); await assert.rejects(run(longformTube(), {}, visit({ code: '', error: 'access_denied' })), /access_denied/);
+    await assert.rejects(login(undefined, { home: desk.home, open: () => {}, wait: 20 }), /끝나지 않아/); assert.ok(!fs.existsSync(token), '실패하면 토큰이 안 남아요');
+  } finally { desk.done(); }
+});
+test('롱폼 열쇠(key): 서버가 읽는 모양 그대로 클립보드에만 담고, 화면에는 안 나오며, 어떻게 끝나도 비운다', async () => {
+  const { key } = await import('../tools/longform-upload.mjs'); const desk = longformDesk(), logs = [], clips = [], opened = [], clasp = path.join(desk.base, 'clasp.json'); fs.writeFileSync(clasp, JSON.stringify({ scriptId: 'script-1' })); const go = (extra = {}) => key({ home: desk.home, clasp, open: url => opened.push(url), fetcher: longformTube().fetcher, clip: (...args) => clips.push(args), wait: async () => {}, log: line => logs.push(line), ...extra });
+  try {
+    await go(); const line = JSON.stringify({ client_id: 'cid', client_secret: 'SECRET-c', refresh_token: 'SECRET-r' });
+    assert.deepEqual(clips, [['put', line], ['clear', line]]); assert.match(logs.join('\n'), /YOUTUBE_MALANG/); assert.doesNotMatch(logs.join('\n') + opened.join(), /SECRET/); assert.deepEqual(opened, ['https://script.google.com/home/projects/script-1/settings'], '맞는 프로젝트를 연다');
+    clips.length = 0; await assert.rejects(go({ wait: async () => { throw new Error('닫힘'); } }), /닫힘/); assert.equal(clips.at(-1)[0], 'clear');
+    clips.length = 0; await assert.rejects(go({ fetcher: longformTube({ channel: 'UCother' }).fetcher }), /말랑이 스토리」가 아니에요/); assert.deepEqual(clips, [], '다른 채널 열쇠는 담지 않는다');
+    fs.rmSync(path.join(desk.home, 'token.json')); await assert.rejects(go(), /login/); assert.deepEqual(clips, []);
+  } finally { desk.done(); }
+});
+test('v3.19.0 롱폼 「게시」 창의 처음 날짜: 먼저 예약된 것 → 적어 둔 공개일 → 앞 편 다음 화 · 토 08:00, 1시간 안쪽은 건너뛴다 · 예전 서버면 읽지 않고 쉬운 말로 알린다', () => {
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8'), html = fs.readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8'), server = fs.readFileSync(new URL('../backend/LongformUpload.js', import.meta.url), 'utf8');
+  const part = (from, to) => app.slice(app.indexOf(from), app.indexOf(to));
+  const pick = (now, { last = '', publishAt = '', parts = {} } = {}) => { // the page's own code, at a given time
+    class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return new Date(now).getTime(); } }
+    const run = new Function('Date', 'today', 'publishText', 'DOW', `${part('const LONG_PARTS', 'const uploading')}${part('function longDefault', 'function openLongPublish')}; return longDefault;`)(Clock, () => now.slice(0, 10), text => text, ['일', '월', '화', '수', '목', '금', '토']);
+    const [at, why] = run({ last, parts: { main: { state: '' }, shorts: { state: '' }, ...parts } }, publishAt); return [`${at.toLocaleDateString('sv-SE')} ${at.toTimeString().slice(0, 5)}`, why];
+  };
+  const now = '2026-12-30T14:00:00', last = '2027-01-05 08:00';
+  assert.deepEqual(pick(now, { last }), ['2027-01-09 08:00', '앞 편 다음 토요일 08:00로 골라 뒀어요']); assert.equal(pick(now)[0], '2027-01-02 08:00', '앞 편 날짜가 없으면 오늘 다음'); assert.equal(pick('2027-01-01T10:00:00')[0], '2027-01-02 08:00');
+  assert.match(pick(now, { last, publishAt: '2027-01-08 09:30' }).join(' '), /^2027-01-08 09:30 적어 둔 공개일/); assert.equal(pick(now, { last, publishAt: '2027-01-08' })[0], '2027-01-08 08:00');
+  assert.equal(pick(now, { last, publishAt: '2026-12-30 14:30' })[0], '2027-01-09 08:00', '1시간 안쪽인 공개일은 쓰지 않는다');
+  assert.match(pick(now, { last, publishAt: '2027-01-08 09:30', parts: { main: { state: '예약됨', at: '2027-01-12 08:00' } } }).join(' '), /^2027-01-12 08:00 먼저 예약된/, '쇼츠만 다시 올릴 때는 본편과 같은 시각');
+
+  const old = version => new Function('serverVersion', `${part('const oldServer', 'async function loadUpload')}; return oldServer();`)(version);
+  assert.deepEqual(['', '2.31.1', '2.32.0', '2.32.0 (mock)', '3.0.0', '1.9.0'].map(old), [false, true, false, false, false, true]); assert.match(app, /if \(oldServer\(\)\) \{ box\.append\(element\('p', 'hint', '서버를 새로 올리면/); assert.match(app, /if \(read && !oldServer\(\)/);
+
+  for (const [name, from] of [['LONG_BY_HAND = 12', 'LONGFORM_BY_HAND = 12'], ['LONG_LEAD = 60 * 60e3', 'LONGFORM_LEAD_MS = 60 * 60e3']]) { assert.ok(app.includes(name)); assert.ok(server.includes(from), '웹과 서버가 같은 기준'); }
+  for (const id of new Set([...app.matchAll(/\$\('(longPublish\w+)'\)/g)].map(match => match[1]))) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(app, /request\('longformPublish', \{ ep: ep\.no, at, parts, code: \$\('longPublishCode'\)\.value \}\)/); assert.match(app, /one\.upload\?\.error\)\) \{ add\(`\$\{epName\(item\.ep\)\} 유튜브 \$\{item\.upload\.text\}`/, '대시보드 할 일');
 });

@@ -961,6 +961,24 @@ a.cut:hover{outline:1px solid var(--line2)}
   .cuts{grid-template-columns:repeat(6,minmax(0,1fr))}
 }
 
+/* v3.19.0 정보 › 유튜브: 완료 폴더 · 게시 · 올리는 중 · 예약됨 · 오류 */
+.up-box{background:var(--card);border-radius:12px;padding:4px 14px 14px;word-break:keep-all;overflow-wrap:anywhere}
+.up-part{display:grid;gap:6px;padding:12px 0;border-bottom:1px solid var(--line)}
+.up-h{display:flex;align-items:center;gap:8px;font-size:13px}.up-h>:last-child{margin-left:auto}.up-h small{color:var(--muted);font-size:12px}
+.up-t{margin:0;font-size:15px;font-weight:700;line-height:1.45;word-break:keep-all;overflow-wrap:anywhere}
+.up-part .pb{font-size:12.5px}.up-part .pb .pl{color:var(--ink);font-weight:800}.up-part .pb .track{height:7px}.up-part .pb .track i{background:var(--accent)}
+.up-more summary{cursor:pointer;font-size:12.5px;color:var(--muted);padding:4px 0}
+.up-d{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.6;max-height:260px;overflow:auto;background:#161616;border-radius:8px;padding:10px 12px;margin-top:4px}
+.up-tags{margin:8px 0 0;font-size:12px;color:var(--muted);line-height:1.6}
+.up-err,.up-note{margin:0;word-break:keep-all;font-size:12.5px;line-height:1.55;color:var(--err)}.up-note{color:var(--muted)}
+.up-link{font-size:13px;color:#8cc8ff;text-decoration:none;justify-self:start;padding:4px 0}
+.up-say{margin:10px 0 4px;font-size:13.5px;font-weight:700}
+.up-check{display:flex;gap:8px;align-items:baseline;padding:6px 0;font-size:13.5px}.up-check b{font-weight:600}.up-check small{margin-left:auto;color:var(--muted);font-size:12px;text-align:right}
+.up-check::before{content:"✓";color:var(--ok);font-weight:900}.up-check.no::before{content:"✕";color:var(--err)}.up-check.no small{color:var(--err)}
+.up-foot{display:flex;align-items:center;gap:12px;padding-top:12px}.up-foot small{color:var(--muted);font-size:12.5px;line-height:1.55}.up-foot .btn{margin-left:auto;flex:none;padding-inline:26px}
+.up-foot .btn:disabled{opacity:.4}
+@media(max-width:860px){#longPublishForm input:not([type=checkbox]){font-size:16px}} /* iOS zooms into a field under 16px */
+
 /* v3.14.0: 「예정일」 — dashed blue for a plan (orange stays 예약), red once the day has gone by. */
 .chip.plan{border-style:dashed;border-color:#8cc8ff;color:#8cc8ff}
 .chip.plan.late,.ev.plan.late .t{border-color:var(--err);color:var(--err)}
