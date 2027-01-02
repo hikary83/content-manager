@@ -183,7 +183,8 @@ const longDrive = {
 };
 longDrive[13] = { ...longDrive[2], name: 'EP13-바다', topic: '바다', checkedAt: '2026-12-30 14:20' };
 // v3.19.0 (server 2.32.0) 롱폼 › 정보 › 유튜브 of EP13. Change its state: /mock-state/<ready|lacking|going|done|error|old|nokey> (old = a server before 2.32.0, nokey = no YOUTUBE_MALANG yet)
-let upMode = 'ready';
+// v3.20.0 (server 2.33.0) the 롱폼 list: /mock-state/listfail = it cannot be read · /mock-state/later = EP1 · EP2 are still to be read, one a call
+let upMode = 'ready', laterLeft = 0;
 const upText = { main: { title: '(예시) 바다가 하루 만에 사라진다면?', note: '187MB · 태그 4개', tags: ['말랑이 스토리', '말랑이', '바다', '상상 과학'], description: '바다가 하루 만에 사라지면 무슨 일이 생길까요?\n말랑이와 콩이, 삐코가 바닥이 드러난 바다로 내려가 봤어요.\n\n0:00 물이 사라진 아침\n0:48 배는 어디로 갔을까\n2:10 비가 오지 않는 이유\n…' },
   shorts: { title: '(예시) 바다가 사라지면 배는 어디로 갈까? #말랑이스토리 #상상과학', note: '15MB · 태그 2개', tags: ['말랑이 스토리', '바다'], description: '본편은 채널에서 볼 수 있어요.' } };
 const upState = {
@@ -191,7 +192,7 @@ const upState = {
   error: [{ state: '예약됨', at: '2027-01-09 08:00', id: 'MOCKep13vvv' }, { state: '오류', at: '2027-01-09 08:00', error: '쇼츠를 올리던 자리가 없어졌어요. 유튜브 스튜디오에 이 쇼츠가 없는지 먼저 봐 주세요. 없으면 「다시 게시」를 눌러 주세요.' }] };
 const longUp = () => upMode === 'error' ? { text: '게시 오류', error: '쇼츠: 예시 오류' } : undefined;
 function upPage() {
-  const [main, shorts] = upState[upMode], base = { state: '', at: '', percent: 0, id: '', error: '' }, bad = upMode === 'lacking';
+  const [main, shorts] = upState[upMode] || upState.ready, base = { state: '', at: '', percent: 0, id: '', error: '' }, bad = upMode === 'lacking';
   return { ep: 13, connected: upMode !== 'nokey', checkedAt: '2026-12-30 14:20', last: '2027-01-05 08:00', checks: [{ what: '본편 영상', note: '187MB' }, { what: '본편 썸네일', note: '1.4MB' }, { what: '쇼츠 영상', note: bad ? '' : '15MB', why: bad ? '아직 없어요' : '' }, { what: '쇼츠 썸네일', note: '2.1MB' }, { what: '제목 · 설명 · 태그', note: '', why: bad ? 'upload.json이 없어요' : '' }],
     parts: { main: { ...base, ...upText.main, ...main }, shorts: { ...base, ...upText.shorts, ...shorts } } };
 }
@@ -202,8 +203,9 @@ function longAct(action, payload) {
   const ep = payload.ep;
   if (action !== 'longforms' && !(Number.isInteger(ep) && ep >= 1 && ep <= 999)) throw new Error('EP 번호는 1~999 숫자예요.');
   const summary = n => { const d = longDrive[n]; if (!d) return null; const talk = talkOf(n); const last = talk.at(-1); return { name: d.name, topic: d.topic, folderUrl: d.folderUrl, images: { originals: d.images.originals, layers: d.images.layers }, sotong: { count: talk.length, last: last ? { no: last.no, from: last.from, at: last.at } : null, waiting: waitingOf(last), folderUrl: d.folderUrl + '-talk' }, checkedAt: d.checkedAt }; };
+  if (action === 'longforms' && upMode === 'listfail') throw new Error('목록 읽기 실패 (목업)');
   if (action === 'longforms') { // 2 s late, like the real Drive read, so the 「읽는 중」 box shows (2026-12-02)
-    const data = { episodes: [13, 12, 3, 2, 1].map(n => { const sheet = longSheet.find(item => item.ep === n) || null; return { ep: n, sheet, drive: summary(n), youtube: ytOf(sheet), ...(n === 13 && { upload: longUp() }) }; }), stages: ['기획', '대본', '그림', '대본 컨펌', '녹화', '완성 컨펌', '예약', '공개'], driveError: '', checkedAt: '2026-12-01 16:55', ...ytHead };
+    const data = { episodes: [13, 12, 3, 2, 1].map(n => { const sheet = longSheet.find(item => item.ep === n) || null; return { ep: n, sheet, drive: summary(n), youtube: ytOf(sheet), ...(n === 13 && { upload: longUp() }), ...(n <= laterLeft && { drive: null, later: true }) }; }), later: Math.max(0, laterLeft--), stages: ['기획', '대본', '그림', '대본 컨펌', '녹화', '완성 컨펌', '예약', '공개'], driveError: '', checkedAt: '2026-12-01 16:55', ...ytHead };
     return new Promise(resolve => setTimeout(() => resolve(data), 2000));
   }
   if (action === 'longform') { const sheet = longSheet.find(item => item.ep === ep) || null; return { ep, sheet, drive: longDrive[ep] || null, driveError: '', youtube: ytOf(sheet), ...ytHead }; }
@@ -256,7 +258,7 @@ function act({ action, payload, token }) {
     if (payload.status === '완료') Object.assign(requests[at], { draftUrl: '', draftCover: '', draftAt: '' }); // v3.9.0: done takes the draft off (server 2.21.0)
     return { request: requests[at] };
   }
-  if (action === 'status') return { version: upMode === 'old' ? '2.31.1 (mock)' : '2.32.0 (mock)', aiConfigured: false, coupang: { configured: true, usage: usage(), categories: CATEGORIES }, publishing: { buffer: true, video: true, code: true, limitedAt: '', limitedUntil: '',
+  if (action === 'status') return { version: upMode === 'old' ? '2.31.1 (mock)' : '2.33.0 (mock)', aiConfigured: false, coupang: { configured: true, usage: usage(), categories: CATEGORIES }, publishing: { buffer: true, video: true, code: true, limitedAt: '', limitedUntil: '',
     quota: { at: new Date(Date.now() - 600e3).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16), windows: [{ name: '15m', r: 149, q: 150, t: 900 }, { name: '24h', r: 96, q: 600, t: 80431 }, { name: '30d', r: 2086, q: 3000, t: 2358233 }] } }, // 24h low → orange
     settings: { values: { ...settingValues }, revision: 'r' + settingRevision },
     // v3.11.0 mock (server 2.23.0): made-up Cloudinary usage in the server's shape (not the real account's numbers)
@@ -311,7 +313,7 @@ function act({ action, payload, token }) {
 }
 createServer(async (request, response) => {
   try {
-    if (request.url.startsWith('/mock-state/')) { upMode = request.url.split('/')[2]; const done = ['done', 'error'].includes(upMode); Object.assign(longSheet.find(item => item.ep === 13), { stage: done ? '예약' : '완성 컨펌', publishAt: done ? '2027-01-09 08:00' : '' }); response.end('ok'); return; }
+    if (request.url.startsWith('/mock-state/')) { upMode = request.url.split('/')[2]; laterLeft = upMode === 'later' ? 2 : 0; const done = ['done', 'error'].includes(upMode); Object.assign(longSheet.find(item => item.ep === 13), { stage: done ? '예약' : '완성 컨펌', publishAt: done ? '2027-01-09 08:00' : '' }); response.end('ok'); return; }
     if (request.url === '/mock-api') {
       let text = ''; for await (const part of request) text += part;
       let result; try { result = { ok: true, data: await act(JSON.parse(text)) }; } catch (error) { result = { ok: false, error: error.message, auth: !!error.auth }; }

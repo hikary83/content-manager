@@ -1251,6 +1251,75 @@ test('v2.25.0 longformSave: 처음 저장할 때 「롱폼」 탭을 만들고, 
   assert.equal(call('longformSave', { ep: 3, stage: '대본 컨펌' }, token).data.episode.stage, '대본 컨펌', '로그인한 웹도 저장할 수 있어요 (2단계 ①②)');
   assert.equal(call('longformSave', { ep: 3, stage: '녹화' }, null).auth, true);
 });
+// v2.33.0 공개한 편의 목록 줄은 한 번 읽어 스크립트 속성에 남긴다. The looks count every folder listing under one EP.
+function keptEnv() {
+  const all = longformEnv(); const { env, mal, call, drive } = all; const looks = {};
+  for (const folder of mal.folders) {
+    const ep = Number(/^EP0*(\d+)-/.exec(folder.name)?.[1]); if (!ep) continue; looks[ep] = 0;
+    const watch = node => { for (const name of ['getFiles', 'getFolders', 'getFoldersByName']) { const real = node[name]; node[name] = (...args) => { looks[ep]++; return real(...args); }; } node.folders.forEach(watch); };
+    watch(folder);
+  }
+  const list = payload => { env.cache.clear(); for (const ep in looks) looks[ep] = 0; const data = call('longforms', payload || {}).data; return { data, ep: no => data.episodes.find(item => item.ep === no), looks: { ...looks } }; }; // no CacheService: as if hours had passed
+  const message = (ep, name) => mal.folders.find(f => f.name.startsWith(ep)).folders[0].files.push(drive.folder({ name: 'x', files: [{ name, text: '글', created: at('20:00') }] }).files[0]);
+  call('longformSave', { ep: 2, stage: '공개' }); call('longformSave', { ep: 3, stage: '녹화' });
+  return { ...all, looks, list, message, kept: () => JSON.parse(env.props.get('LONGFORM_KEPT_0') || '{}') };
+}
+test('v2.33.0 공개한 편은 두 번째 목록부터 드라이브를 읽지 않고, 목록 ↻도 만드는 중인 편만 읽는다', () => {
+  const { list, message, kept } = keptEnv();
+  const first = list(); assert.ok(first.looks[2] > 0); assert.ok(first.looks[3] > 0); assert.deepEqual(Object.keys(kept()), ['2'], '만드는 중인 편은 남기지 않아요');
+  message('EP02', '01_루미_마무리.md'); message('EP03', '06_조이_답변.md');
+  for (const payload of [{}, { refresh: true }]) {
+    const next = list(payload); assert.equal(next.looks[2], 0, JSON.stringify(payload)); assert.ok(next.looks[3] > 0);
+    assert.deepEqual(next.ep(2).drive, first.ep(2).drive, '남긴 줄은 처음 읽은 것 그대로'); assert.equal(next.ep(3).drive.sotong.last.no, 6); assert.equal(next.data.later, 0);
+  }
+});
+test('v2.33.0 공개한 편 화면의 ↻는 다시 읽고 남긴 줄(그림 수 · 소통 · 확인 시각)도 바꾼다 — 그냥 열 때는 안 바꾼다', () => {
+  const { call, list, message, mal, drive, kept, env } = keptEnv(); const before = list().ep(2).drive;
+  message('EP02', '01_조이_마무리.md'); mal.folders[1].folders[1].folders[0].files.push(drive.folder({ name: 'x', files: [{ name: '02_new.png' }] }).files[0]);
+  env.cache.clear(); call('longform', { ep: 2 }); assert.deepEqual(kept()[2].drive, before);
+  assert.equal(call('longform', { ep: 2, refresh: true }).data.driveError, '');
+  const after = list(); assert.equal(after.looks[2], 0); assert.deepEqual(after.ep(2).drive.images.originals, [3, 0]); assert.equal(after.ep(2).drive.sotong.count, 2); assert.equal(after.ep(2).drive.sotong.last.from, '조이');
+  call('longform', { ep: 3, refresh: true }); assert.equal(kept()[3], undefined, '만드는 중인 편의 ↻는 남기지 않아요');
+});
+test('v2.33.0 공개가 아니게 되거나, 폴더 이름이 바뀌거나, 폴더가 없어지면 남긴 줄을 쓰지 않는다', () => {
+  const { call, list, message, mal, kept } = keptEnv(); list();
+  message('EP02', '01_루미_다시.md'); call('longformSave', { ep: 2, stage: '녹화' });
+  const again = list(); assert.ok(again.looks[2] > 0); assert.equal(again.ep(2).drive.sotong.count, 2); assert.deepEqual(kept(), {});
+  call('longformSave', { ep: 2, stage: '공개' }); list(); message('EP02', '02_루미_또.md');
+  call('longformSave', { ep: 2, stage: '녹화' }); call('longformSave', { ep: 2, stage: '공개', memo: '목록을 안 읽은 사이에 되돌림' });
+  assert.equal(list().ep(2).drive.sotong.count, 3, '그사이 목록을 안 읽었어도 줄이 바뀌었으니 다시 읽어요');
+  mal.folders[1].name = 'EP02-구봉광산-새이름'; assert.equal(list().ep(2).drive.topic, '구봉광산-새이름'); assert.equal(list().looks[2], 0);
+  const [gone] = mal.folders.splice(1, 1); assert.equal(list().ep(2).drive, null); assert.deepEqual(kept(), {});
+  mal.folders.push(gone); assert.ok(list().looks[2] > 0, '돌아오면 새로 읽어요');
+});
+test('v2.33.0 드라이브 오류는 남기지 않고 먼저 남긴 줄도 지우지 않으며, 다음 번에 다시 읽는다', () => {
+  const { call, env, list, mal, kept } = keptEnv(); const talk = mal.folders[1].folders[0], real = talk.getFiles; const broken = () => { throw new Error('Drive 오류'); };
+  talk.getFiles = broken; const failed = list(); assert.ok(failed.data.driveError); assert.equal(failed.ep(2).drive, null); assert.deepEqual(kept(), {});
+  talk.getFiles = real; const good = list(); assert.equal(good.data.driveError, ''); const line = kept()[2]; assert.ok(line);
+  talk.getFiles = broken; env.cache.clear(); assert.ok(call('longform', { ep: 2, refresh: true }).data.driveError); assert.deepEqual(kept()[2], line);
+  const root = env.context.DriveApp.getFolderById; env.context.DriveApp.getFolderById = broken; assert.ok(list().data.driveError); assert.deepEqual(kept()[2], line); env.context.DriveApp.getFolderById = root;
+  assert.deepEqual(list().ep(2).drive, good.ep(2).drive);
+  talk.getFiles = real; env.props.set('LONGFORM_KEPT_0', '{깨진 글'); assert.deepEqual(list().ep(2).drive.images, good.ep(2).drive.images); assert.ok(kept()[2], '깨진 값은 새로 읽어 바로잡아요');
+});
+test('v2.33.0 아직 안 남긴 공개 편이 많으면 한 번에 조금씩(적어도 한 편) 읽고 남은 수를 알리며, 열 편을 한 속성에 담아도 9KB 안이다', () => {
+  const { env, call, list, mal, drive } = keptEnv(); const long = '가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나';
+  for (let n = 10; n < 20; n++) {
+    mal.folders.push(drive.folder({ name: `EP${n}-${long}`, folders: [{ name: '소통', files: [{ name: '101_HIKARY_답.md', text: '글' }] }] }));
+    call('longformSave', { ep: n, stage: '공개' });
+  }
+  env.context.LONGFORM_LIST_MS = -1; // the time is up at once
+  const left = []; for (let i = 0; i < 20; i++) { const { data } = list(); left.push(data.later); assert.equal(data.episodes.filter(item => item.later && !item.drive).length, data.later); assert.ok(data.episodes.find(item => item.ep === 3).drive, '만드는 편은 늘 먼저'); if (!data.later) break; }
+  assert.deepEqual(left, [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+  const book = env.props.get('LONGFORM_KEPT_1'), lines = JSON.parse(book); assert.equal(Object.keys(lines).length, 10);
+  for (const line of Object.values(lines)) { const id = 'x'.repeat(33), url = 'https://drive.google.com/drive/folders/' + id; line.id = id; line.drive.folderUrl = line.drive.sotong.folderUrl = url; } // real ids are 33 letters
+  assert.ok(Buffer.byteLength(JSON.stringify(lines)) < 9000, String(Buffer.byteLength(JSON.stringify(lines))));
+});
+test('v2.33.0 남기는 데 실패해도(자물쇠 · 속성 한도) 목록은 그대로 나온다', () => {
+  const { env, list, kept } = keptEnv(); const lock = env.context.LockService, service = env.context.PropertiesService;
+  env.context.LockService = { getScriptLock: () => ({ tryLock: () => false, releaseLock() {} }) }; assert.ok(list().ep(2).drive); assert.deepEqual(kept(), {}); env.context.LockService = lock;
+  env.context.PropertiesService = { getScriptProperties: () => ({ ...service.getScriptProperties(), setProperty() { throw new Error('too large'); } }) };
+  const data = list(); assert.ok(data.ep(2).drive); assert.equal(data.data.driveError, ''); assert.deepEqual(kept(), {});
+});
 // v2.26.0 유튜브 공개 숫자: a fake YouTube Data API behind UrlFetchApp with made-up numbers (real numbers never go in the repo).
 const YT_KEY = 'test-youtube-key-0123';
 function fakeYoutube(env, videos, channel = { subscriberCount: '345', viewCount: '15000', videoCount: '4', hiddenSubscriberCount: false }) {

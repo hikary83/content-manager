@@ -14,6 +14,11 @@ var LONGFORM_KEYS = ['ep', 'title', 'topic', 'stage', 'publishAt', 'videoLink', 
 var LONGFORM_STAGES = ['기획', '대본', '그림', '대본 컨펌', '녹화', '완성 컨펌', '예약', '공개'];
 var LONGFORM_PATH = ['[개인자료]', 'SNS Content Manager', '말랑이스토리'];
 var LONGFORM_CACHE_SECONDS = 600; // an episode's Drive summary (documents, image counts); the 소통 list itself is read every time
+// v2.33.0 (2027-01-02, HIKARY님 "응, 맡겨"): the list took 46 s with 13 EPs, because every 공개 EP was read from Drive again each time. A 공개 EP's
+// list line is now read once and kept: LONGFORM_KEPT_0 = EP1–9, LONGFORM_KEPT_1 = EP10–19 … { ep: { row, id, drive } } — ten lines of about
+// 0.5 KB stay under the 9 KB one property holds (CacheService forgets after 6 hours at most).
+var LONGFORM_KEPT = 'LONGFORM_KEPT_';
+var LONGFORM_LIST_MS = 8000; // a list call starts no more unkept 공개 EPs after this: one takes about 4 s, and the web waits 20 s
 var SOTONG_FILE = /^(\d{1,4})_([^_]+)_(.+)\.md$/i;
 var SOTONG_MAX_BYTES = 200000;
 
@@ -388,27 +393,71 @@ function syncLongform_(now) {
   }
 }
 
-// longforms → every episode (EP big first): the ledger row (sheet, or null) + the Drive summary (drive, or null).
-// The 소통 line is read fresh each time (one file listing per episode); documents and image counts come from the 10-minute cache.
-function readLongforms_(input) {
-  var sheet = readLongformSheet_(); var byEp = {};
-  sheet.forEach(function(item) { byEp[item.ep] = { ep: item.ep, sheet: item, drive: null }; });
-  var driveError = '';
+// ── v2.33.0 the kept lines of 공개 EPs. Only whole readings are kept (a Drive error throws before), and never while the Drive is being read.
+function longformBook_(props, key) { try { return JSON.parse(props.getProperty(key) || '{}') || {}; } catch (_) { return {}; } }
+function longformBookKey_(ep) { return LONGFORM_KEPT + Math.floor(ep / 10); }
+function longformKept_(rows) {
+  var props = PropertiesService.getScriptProperties(), kept = {}, seen = {};
+  rows.forEach(function(row) {
+    var key = longformBookKey_(row.ep); if (seen[key]) return; seen[key] = true;
+    var book = longformBook_(props, key); Object.keys(book).forEach(function(ep) { kept[ep] = book[ep]; });
+  });
+  return kept;
+}
+// changes: { ep: { row (the ledger row's revision), id (the folder), drive } to keep, or null to forget }. Not kept (lock busy, value too big) only means the next call reads that EP again.
+function keepLongform_(changes) {
+  if (!Object.keys(changes).length) return;
+  var lock = LockService.getScriptLock(); if (!lock.tryLock(2000)) return;
   try {
+    var props = PropertiesService.getScriptProperties(), books = {};
+    Object.keys(changes).forEach(function(ep) {
+      var key = longformBookKey_(ep), book = books[key] = books[key] || longformBook_(props, key);
+      if (changes[ep]) book[ep] = changes[ep]; else delete book[ep];
+    });
+    Object.keys(books).forEach(function(key) { props.setProperty(key, JSON.stringify(books[key])); });
+  } catch (error) { console.info('longform kept: ' + String(error && error.message || error).slice(0, 160)); }
+  finally { lock.releaseLock(); }
+}
+function longformLine_(found, drive) {
+  return { name: drive.name, topic: drive.topic, folderUrl: drive.folderUrl, images: { originals: drive.images.originals, layers: drive.images.layers }, sotong: sotongSummary_(sotongList_(found.folder)), checkedAt: drive.checkedAt };
+}
+function longformOut_(sheet) { return !!sheet && sheet.stage === '공개'; }
+
+// longforms → every episode (EP big first): the ledger row (sheet, or null) + the Drive summary (drive, or null).
+// An EP being made: the 소통 line is read fresh each time (one file listing per episode); documents and image counts come from the
+// 10-minute cache, or from Drive on ↻. A 공개 EP (v2.33.0): the kept line, also on ↻ — its own page's ↻ reads it again. The line counts only
+// for the same ledger row, folder name and folder, so a changed 단계 or a renamed folder is read anew. 공개 EPs without a line are
+// read after the others, at least one a call; those left over come back with later: true (out.later = how many) and the web asks again.
+function readLongforms_(input) {
+  var started = Date.now(), sheet = readLongformSheet_(); var byEp = {};
+  sheet.forEach(function(item) { byEp[item.ep] = { ep: item.ep, sheet: item, drive: null }; });
+  var driveError = '', changes = {}, later = 0;
+  try {
+    var kept = longformKept_(sheet), making = [], unkept = [];
     longformFolders_().forEach(function(found) {
-      var drive = longformDrive_(found, !!(input && input.refresh));
-      var summary = { name: drive.name, topic: drive.topic, folderUrl: drive.folderUrl, images: { originals: drive.images.originals, layers: drive.images.layers }, sotong: sotongSummary_(sotongList_(found.folder)), checkedAt: drive.checkedAt };
-      (byEp[found.ep] = byEp[found.ep] || { ep: found.ep, sheet: null, drive: null }).drive = summary;
+      var item = byEp[found.ep] = byEp[found.ep] || { ep: found.ep, sheet: null, drive: null }, line = kept[found.ep];
+      if (!longformOut_(item.sheet)) making.push(found);
+      else if (line && line.row === item.sheet.revision && line.id === found.folder.getId() && line.drive.name === found.name) { item.drive = line.drive; delete kept[found.ep]; }
+      else unkept.push(found);
+    });
+    Object.keys(kept).forEach(function(ep) { changes[ep] = null; }); // no longer 공개, changed, renamed or gone
+    making.forEach(function(found) { byEp[found.ep].drive = longformLine_(found, longformDrive_(found, !!(input && input.refresh))); });
+    unkept.forEach(function(found, i) {
+      var item = byEp[found.ep];
+      if (i && Date.now() - started > LONGFORM_LIST_MS) { item.later = true; later++; return; }
+      item.drive = longformLine_(found, longformDrive_(found, false)); changes[found.ep] = { row: item.sheet.revision, id: found.folder.getId(), drive: item.drive };
     });
   } catch (error) { driveError = driveTrouble_(error); }
+  keepLongform_(changes);
   var episodes = Object.keys(byEp).map(function(ep) { return byEp[ep]; }).sort(function(a, b) { return b.ep - a.ep; });
   var youtube = longformYoutube_(sheet, !!(input && input.refresh)), jobs = longformJobs_();
   episodes.forEach(function(item) { item.youtube = episodeYoutube_(item.sheet, youtube); item.upload = longformTrouble_(jobs[item.ep], item.sheet); }); // v2.32.0 upload: { text, error } for 「할 일」, or nothing
-  var out = { episodes: episodes, stages: LONGFORM_STAGES, driveError: driveError, checkedAt: driveTime_(new Date()) };
+  var out = { episodes: episodes, stages: LONGFORM_STAGES, driveError: driveError, later: later, checkedAt: driveTime_(new Date()) };
   var head = youtubeHead_(youtube); Object.keys(head).forEach(function(key) { out[key] = head[key]; });
   return out;
 }
 // longform { ep, refresh? } → one episode's page: the ledger row and the whole Drive side (documents, images by cut, other files).
+// refresh on a 공개 EP also keeps its new list line, 소통 included (v2.33.0).
 function readLongform_(input) {
   var ep = longformEp_(input && input.ep);
   var rows = readLongformSheet_(); var sheet = rows.filter(function(item) { return item.ep === ep; })[0] || null;
@@ -416,6 +465,7 @@ function readLongform_(input) {
   try {
     var found = longformFolders_().filter(function(item) { return item.ep === ep; })[0];
     if (found) drive = longformDrive_(found, !!input.refresh);
+    if (found && input.refresh && longformOut_(sheet)) { var fresh = {}; fresh[ep] = { row: sheet.revision, id: found.folder.getId(), drive: longformLine_(found, drive) }; keepLongform_(fresh); }
   } catch (error) { driveError = driveTrouble_(error); }
   if (!sheet && !drive && !driveError) throw userError_('EP' + ep + '은(는) 운영대장 「롱폼」 탭에도 드라이브에도 없어요.');
   var youtube = longformYoutube_(rows, !!input.refresh); // every row, so the kept numbers stay whole

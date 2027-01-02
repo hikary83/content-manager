@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  // v3.20.0 (2027-01-02, server 2.33.0): the 롱폼 list opens at once with what this browser read last, and the new one takes its place when it comes.
   // v3.19.0 (2026-12-30, server 2.32.0): 롱폼 › 정보 has 「유튜브」 — 「게시」 sends the EP's final files from Drive to 말랑이 스토리 without the PC, and shows how it goes.
   // v3.18.0 (2026-12-29, server 2.31.0): YouTube goes up through our own server, not Buffer — v3.17.3's hand-upload days and pushed minutes are gone. 「할 일」 and ✎ say when an upload is being tried again, ✎ when a thumbnail could not go in.
   // v3.17.2 (2026-12-15): a product line in a month cell opens its ✎ window (롱폼 its EP page); the rest of the cell still picks the day.
@@ -400,7 +401,7 @@
     }
     const shorts = [...byDay.values()].map(event => ({ ...event, state: event.keys.some(key => event.row[key + 'Status'] === '예약됨') ? 'sched' : event.keys.some(key => event.row[key + 'Status'] === '오류') ? 'err' : 'done' }));
     // v3.12.0: 롱폼 공개일 from the ledger tab 「롱폼」 — a purple card (dashed until 예약). 「＋ 비어 있음」 and Buffer's slots count shorts only.
-    const longs = longforms.filter(item => item.sheet?.publishAt).map(item => ({ long: item, day: item.sheet.publishAt.slice(0, 10), time: item.sheet.publishAt.slice(11, 16), keys: [],
+    const longs = freshLongs().filter(item => item.sheet?.publishAt).map(item => ({ long: item, day: item.sheet.publishAt.slice(0, 10), time: item.sheet.publishAt.slice(11, 16), keys: [],
       state: item.sheet.stage === '공개' ? 'done' : item.sheet.stage === '예약' ? 'sched' : 'plan' }));
     // v3.14.0: a planned product is a dashed card on its 예정일 at 「게시 기본 시각」 — it fills the day like a post (no 「＋ 비어 있음」).
     const plans = rows.filter(planOf).map(row => ({ row, day: planOf(row), time: postTime(), keys: [], state: 'plan' }));
@@ -641,7 +642,7 @@
     const add = (text, ...actions) => { const line = element('div', 'trow'); line.append(element('span', '', text), ...actions); items.push(line); };
     const tick = (row, key) => button('체크', () => { openDetail(row); showTab(key); });
     // v3.14.0: 「예정일」 tomorrow or sooner (or gone by) with nothing scheduled yet — on top, oldest first: the owner looks every morning.
-    for (const item of longforms.filter(one => one.upload?.error)) { add(`${epName(item.ep)} 유튜브 ${item.upload.text}`, button('보기', () => { location.hash = `#longform/${item.ep}/info`; })); items.at(-1).title = item.upload.error; } // v3.19.0
+    for (const item of freshLongs().filter(one => one.upload?.error)) { add(`${epName(item.ep)} 유튜브 ${item.upload.text}`, button('보기', () => { location.hash = `#longform/${item.ep}/info`; })); items.at(-1).title = item.upload.error; } // v3.19.0
     const soon = dayKey(addDays(new Date(), 1));
     for (const row of rows.filter(row => planOf(row) && planOf(row) <= soon).sort((a, b) => planOf(a).localeCompare(planOf(b)))) {
       const plan = planOf(row);
@@ -684,7 +685,7 @@
     if (studyCount('검토요청')) add(`스터디 검토 요청 ${studyCount('검토요청')}개${again ? ` (다시 요청 ${again})` : ''} — Claude에서 「스터디 확인해줘」`, button('보기', () => { go('study'); setStudyFilter('검토요청'); }));
     if (studyCount('검토완료')) add(`스터디 결정 대기 ${studyCount('검토완료')}개 — Claude에서 「스터디 S○ 얘기하자」`, button('보기', () => { go('study'); setStudyFilter('검토완료'); }));
     // v3.12.0: 말랑이 스토리 — 조이 (or HIKARY님) wrote last in an episode's 소통 folder, so Lumi should look. The web cannot wake Claude.
-    for (const item of longforms.filter(one => longTurn(one) === '루미')) add(`${epName(item.ep)} 소통 — 루미 확인 기다리는 중 · Claude에서 「드라이브 봐줘」`, button('보기', () => { location.hash = `#longform/${item.ep}`; }));
+    for (const item of freshLongs().filter(one => longTurn(one) === '루미')) add(`${epName(item.ep)} 소통 — 루미 확인 기다리는 중 · Claude에서 「드라이브 봐줘」`, button('보기', () => { location.hash = `#longform/${item.ep}`; }));
     if (!items.length) items.push(element('div', 'trow ok-line', '할 일이 없어요'));
     return items;
   }
@@ -1438,6 +1439,11 @@
   // 2026-12-02 (기획팀: 처음 열면 10초 넘게 「아직 편이 없어요」): the first read walks the Drive (13 s cold on the real server), so until
   // it answers the list says it is loading, a failure says why, and 「아직 편이 없어요」 is left for a read that really found nothing.
   let longLoaded = false, longLoading = false, longLoadError = '';
+  // v3.20.0: longKept = the list on screen is the one this browser kept, not the server's answer yet. It shows on the 롱폼 tab only, with a
+  // note; 「할 일」, the calendar and the tab's dot wait for the new one (freshLongs), so work already done does not come back.
+  // longLater = how many 공개 EPs the server has still to read for the first time (server 2.33.0: a few a call).
+  let longKept = false, longLater = Infinity;
+  const freshLongs = () => longKept ? [] : longforms;
   // v3.13.0 (server 2.26.0, 사람 승인 "공개 숫자부터" 2026-12-02): YouTube's public numbers — each EP's item.youtube { video, shorts }
   // (null = no link or not read yet · { public: false } = 「공개 전」 · { views, likes, comments }) and the channel's subscribers.
   let longYoutube = { channel: null, at: '', error: '' };
@@ -1501,15 +1507,22 @@
     row.append(name, track, element('em', 'pn', `${have}/${total}`)); return row;
   }
   async function loadLongforms(refresh = false) {
-    const call = ++longCall; longLoading = true; if (!longLoaded) renderLong();
+    const call = ++longCall; longLoading = true; longLoadError = ''; let again = false;
+    const kept = !longLoaded && HikaryApi.keptLongforms(); if (kept) useLongforms(kept, true);
+    if (!longLoaded || longKept) renderLong();
     try {
       const data = await HikaryApi.request('longforms', refresh ? { refresh: true } : {}); if (call !== longCall) return;
-      longforms = data.episodes || []; longDriveError = data.driveError || ''; longCheckedAt = data.checkedAt || ''; longLoaded = true; longLoadError = '';
-      longYoutube = { channel: data.channel || null, at: data.youtubeAt || '', error: data.youtubeError || '' };
-      renderDashboard(); renderCalendar();
-      if (view === 'longform' && ep && !ep.edit) renderEp(); // the page's numbers follow the list (a link saved in 정보 is read here)
+      useLongforms(data); if (!data.driveError) HikaryApi.keepLongforms(data);
+      again = data.later > 0 && data.later < longLater; longLater = data.later || Infinity; // no fewer than before = stuck: leave it to the next visit
+      if (loadedAt) { renderDashboard(); renderCalendar(); } // before the products are in, load() draws them
     } catch (error) { if (call === longCall) longLoadError = error.message || '롱폼 목록을 읽지 못했어요.'; throw error; }
     finally { if (call === longCall) { longLoading = false; renderLong(); } }
+    if (again) void loadLongforms().catch(() => {});
+  }
+  function useLongforms(data, kept = false) {
+    longforms = data.episodes || []; longDriveError = data.driveError || ''; longCheckedAt = data.checkedAt || ''; longKept = kept; longLoaded = true; longLoadError = '';
+    longYoutube = { channel: data.channel || null, at: data.youtubeAt || '', error: data.youtubeError || '' };
+    if (view === 'longform' && ep && !ep.edit) renderEp(); // the page's numbers follow the list (a link saved in 정보 is read here)
   }
   const LONG_FILTERS = {
     전체: () => true, '루미 차례': item => longTurn(item) === '루미', '조이 차례': item => longTurn(item) === '조이',
@@ -1525,12 +1538,13 @@
   for (const node of $('contentTabs').children) node.onclick = () => setCtab(node.dataset.ctab);
   function renderLong() {
     const owed = longforms.filter(LONG_FILTERS['루미 차례']).length;
-    $('longCount').textContent = longforms.length ? ` ${longforms.length}` : ''; $('longDot').hidden = !owed;
+    $('longCount').textContent = longforms.length ? ` ${longforms.length}` : ''; $('longDot').hidden = !owed || longKept;
     if ($('longBox').hidden) return;
     const query = $('search').value.trim().toLowerCase();
     for (const node of $('longFilters').children) node.querySelector('b').textContent = longforms.filter(LONG_FILTERS[node.dataset.filter]).length;
-    $('longAt').textContent = longCheckedAt ? `드라이브 ${longCheckedAt.slice(11)} 확인` : '';
-    $('longError').hidden = !longDriveError; $('longError').textContent = longDriveError;
+    $('longAt').textContent = longKept ? `지난번 목록 ${shortDate(longCheckedAt)}${longLoadError ? '' : ' · 새로 읽는 중…'}` : longCheckedAt ? `드라이브 ${longCheckedAt.slice(11)} 확인` : '';
+    const trouble = longLoaded && longLoadError ? `목록을 새로 읽지 못해서 지난번에 읽은 목록을 보여 드려요. ${longLoadError} ↻로 다시 읽어 보세요.` : longDriveError;
+    $('longError').hidden = !trouble; $('longError').textContent = trouble;
     renderChannel();
     const shown = longforms.filter(item => LONG_FILTERS[longFilter](item) && `${epName(item.ep)} ep${item.ep} ${item.ep} ${longTitle(item)} ${longTopic(item)} ${item.sheet?.memo || ''}`.toLowerCase().includes(query));
     const [page, at] = pageOf(shown, longPage, $('longFoot'), next => { longPage = next; renderLong(); toListTop($('longforms').parentElement); }); longPage = at;
@@ -1560,7 +1574,7 @@
     const box = element('div', 'item'); const text = element('div'); text.append(element('b', '', longTitle(item)), element('small', '', [longTopic(item), item.sheet ? '' : '운영대장 줄 없음'].filter(Boolean).join(' · ')));
     box.append(longThumb(item), text);
     const stuff = element('div', 'bars-mini');
-    if (item.drive) stuff.append(progress('원본', item.drive.images.originals), progress('레이어', item.drive.images.layers)); else stuff.append(element('span', 'dim', item.sheet ? '코드 그림 편' : '—'));
+    if (item.drive) stuff.append(progress('원본', item.drive.images.originals), progress('레이어', item.drive.images.layers)); else stuff.append(element('span', 'dim', item.later ? '아직 못 읽음' : item.sheet ? '코드 그림 편' : '—'));
     const when = element('div', 'when'); const at = item.sheet?.publishAt || '';
     when.append(document.createTextNode(at ? publishText(at) : '—')); if (dday(at)) when.append(element('small', '', dday(at)));
     const { video, shorts } = item.youtube || {}; // v3.13.0: 본편 views big, 쇼츠 small
@@ -1573,12 +1587,12 @@
       when.append(yt);
     }
     tr.append(ep, box, element('div', 'lf-stage'), element('div', 'lf-talk'), stuff, when);
-    tr.children[2].append(stageChip(item.sheet?.stage, item.sheet?.publishAt)); tr.children[3].append(talkLine(item.drive?.sotong, item.sheet?.stage));
+    tr.children[2].append(stageChip(item.sheet?.stage, item.sheet?.publishAt)); tr.children[3].append(item.later ? element('span', 'dim', '아직 못 읽음') : talkLine(item.drive?.sotong, item.sheet?.stage));
     return tr;
   }
   function setLongFilter(next) { longFilter = next; longPage = 0; for (const node of $('longFilters').children) node.classList.toggle('on', node.dataset.filter === next); renderLong(); }
   for (const node of $('longFilters').children) node.onclick = () => setLongFilter(node.dataset.filter);
-  $('longRefresh').onclick = () => void task(async () => { await loadLongforms(true); toast('드라이브를 다시 읽었어요.'); });
+  $('longRefresh').onclick = () => void task(async () => { await loadLongforms(true); toast('만드는 중인 편을 다시 읽었어요.'); });
 
   // ── the episode page
   let ep = null; // { no, tab, page, talk, pageError, talkError, open: Set(message no), full: Set, docs: { name: { text|error|loading } } }
@@ -1790,11 +1804,11 @@
       const factRows = element('div', 'info');
       kv(factRows, '공개일', sheet?.publishAt ? `${publishText(sheet.publishAt)}${dday(sheet.publishAt) ? ' · ' + dday(sheet.publishAt) : ''}` : '');
       // v3.13.0: under each link YouTube's public numbers (the list's copy is the newest — a link saved here is read by the list)
-      const yt = longforms.find(one => one.ep === ep.no)?.youtube ?? ep.page?.youtube ?? null;
+      const yt = freshLongs().find(one => one.ep === ep.no)?.youtube ?? ep.page?.youtube ?? null;
       const linkWith = (url, video) => { if (!https(url)) return ''; const box = element('div'); box.append(link(`▶ ${url.replace(/^https:\/\/(www\.)?/, '')}`, url)); const line = ytLine(video); if (line) box.append(line); return box; };
       kv(factRows, '본편', linkWith(sheet?.videoLink, yt?.video));
       kv(factRows, '쇼츠', linkWith(sheet?.shortsLink, yt?.shorts));
-      if (yt?.video || yt?.shorts) kv(factRows, '유튜브 숫자', element('span', 'dim', `${shortDate(longYoutube.at || ep.page?.youtubeAt || '') || '—'} 읽음 · 6시간마다 다시 읽고, ↻는 바로`));
+      if (yt?.video || yt?.shorts) kv(factRows, '유튜브 숫자', element('span', 'dim', `${shortDate((!longKept && longYoutube.at) || ep.page?.youtubeAt || '') || '—'} 읽음 · 6시간마다 다시 읽고, ↻는 바로`));
       kv(factRows, '메모', sheet?.memo ? element('div', 'memo', sheet.memo) : '');
       facts.append(fhead, factRows);
     }
@@ -1981,11 +1995,11 @@
   // A request refused for the session (logged out elsewhere, 90 days unused) lands here from HikaryApi.
   window.addEventListener('hikary-login', () => { if ($('loginView').hidden) showLogin('로그인이 끝났어요. 다시 로그인해주세요.'); });
   async function start() {
+    // v3.12.0: the long-form list is the slowest call (it reads the Drive), so it starts first and runs beside the rest (2026-12-02).
+    // v3.20.0: before 「status」 too, and the list this browser kept is on screen until it answers.
+    void loadLongforms().catch(() => {});
     try { const status = await HikaryApi.request('status'); $('connectionState').textContent = `연결됨 · 서버 ${status.version}`; $('connectionState').classList.add('ok'); useStatus(status); }
     catch (error) { if (error.auth) return; $('connectionState').textContent = '서버 연결 실패'; throw error; }
-    // v3.12.0: the long-form list reads the Drive (13 s cold, then a 10-minute cache on the server) — the slowest call, so it starts
-    // first and runs beside the rest instead of after it (2026-12-02); the 롱폼 tab says 「읽는 중」 until it answers.
-    void loadLongforms().catch(() => {});
     await load(); await loadRequests().catch(() => {}); await loadStudies().catch(() => {}); notice('');
     void loadReport(); // fills the Coupang cards when it comes back; the page does not wait for it
     if (view === 'longform' && ep && !ep.page && !ep.loading) void loadEp(false); // an episode link opened before logging in
@@ -2004,7 +2018,7 @@
     if (all && !confirm('휴대폰·다른 PC에 남은 로그인도 모두 끝낼까요?')) return;
     void task(async () => {
       try { await HikaryApi.logout(all); }
-      finally { rows = []; requests = []; studies = []; longforms = []; longLoaded = false; longLoadError = ''; ep = null; render(); showLogin(all ? '모든 기기에서 로그아웃했어요.' : '로그아웃했어요.', false); }
+      finally { rows = []; requests = []; studies = []; longforms = []; longLoaded = longKept = false; longLoadError = ''; ep = null; render(); showLogin(all ? '모든 기기에서 로그아웃했어요.' : '로그아웃했어요.', false); }
     });
   }
   $('logoutHere').onclick = () => signOut(false);

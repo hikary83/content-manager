@@ -221,7 +221,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.19\.0"><\/script><script src="js\/app\.js\?v=3\.19\.0">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.20\.0"><\/script><script src="js\/app\.js\?v=3\.20\.0">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -300,7 +300,57 @@ test('v3.13.1 소통 차례: 예약 · 공개한 편과 00(소통 안내)만 있
   // Every place that shows a turn goes through turnOf — no one reads the server's waiting by itself.
   assert.doesNotMatch(app, /\.waiting\s*[=!]==|if \(\S*\.waiting\)/, '서버 waiting을 바로 비교하지 않아요');
   assert.match(app, /'루미 차례': item => longTurn\(item\) === '루미', '조이 차례': item => longTurn\(item\) === '조이'/);
-  assert.match(app, /longforms\.filter\(one => longTurn\(one\) === '루미'\)\) add\(/, '대시보드 할 일');
+  assert.match(app, /freshLongs\(\)\.filter\(one => longTurn\(one\) === '루미'\)\) add\(/, '대시보드 할 일');
+});
+const browserStore = () => { const map = new Map(); return { map, getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, String(value)), removeItem: key => map.delete(key) }; };
+test('v3.20.0 지난 롱폼 목록은 세션과 같은 자리에만 남고, 로그아웃(이 기기 · 모든 기기) · 세션 끝 · 새 로그인에 지워진다', async () => {
+  const LIST = 'hikary-longforms', list = { episodes: [{ ep: 13 }] };
+  for (const keep of [true, false]) for (const end of ['here', 'all', 'offline', 'ended', 'login']) {
+    const local = browserStore(), session = browserStore(), name = `${keep ? '로그인 유지' : '창 닫을 때까지'} · ${end}`; let reply = { ok: true, data: { token: 't'.repeat(64) } };
+    const window = { dispatchEvent() {} }; const context = vm.createContext({ window, fetch: async () => { if (reply instanceof Error) throw reply; return { ok: true, json: async () => reply }; }, crypto: { randomUUID }, performance, AbortSignal, setTimeout, console: { info() {} }, localStorage: local, sessionStorage: session, Event: class {} });
+    vm.runInContext(code, context); const api = window.HikaryApi;
+    api.keepLongforms(list); assert.equal(local.map.size + session.map.size, 0, '로그인 전에는 남기지 않아요');
+    await api.login('a', 'b', keep); api.keepLongforms(list); assert.deepEqual(JSON.parse(JSON.stringify(api.keptLongforms())), list, name); assert.equal((keep ? session : local).map.size, 0, name);
+    if (end === 'ended') { reply = { ok: false, error: '로그인이 필요해요.', auth: true }; await assert.rejects(api.request('longforms')); }
+    else if (end === 'login') await api.login('a', 'b', !keep);
+    else { reply = end === 'offline' ? new TypeError('fetch failed') : { ok: true, data: {} }; await api.logout(end === 'all').catch(() => {}); }
+    assert.equal(local.map.has(LIST) || session.map.has(LIST), false, name); assert.equal(api.keptLongforms(), null, name);
+    api.keepLongforms(list); if (end !== 'login') assert.equal(local.map.size + session.map.size, 0, name + ' — 늦게 온 답도 남지 않아요');
+  }
+});
+test('v3.20.0 옛 세션으로 보낸 읽기가 늦게 거절돼도 새 로그인은 그대로다', async () => {
+  const local = browserStore(), events = []; let old; local.setItem('hikary-session', 'old');
+  const window = { dispatchEvent: event => events.push(event.type) }; const context = vm.createContext({ window, fetch: async (_, options) => { const { action } = JSON.parse(options.body); const reply = action === 'login' ? { ok: true, data: { token: 'new' } } : { ok: false, error: '로그인이 필요해요.', auth: true }; if (action === 'longforms') await new Promise(done => { old = done; }); return { ok: true, json: async () => reply }; }, crypto: { randomUUID }, performance, AbortSignal, setTimeout, console: { info() {} }, localStorage: local, sessionStorage: browserStore(), Event: class { constructor(type) { this.type = type; } } });
+  vm.runInContext(code, context); const api = window.HikaryApi;
+  const late = assert.rejects(api.request('longforms'), error => error.auth === true); await assert.rejects(api.request('status')); assert.deepEqual(events, ['hikary-login']);
+  await api.login('a', 'b', true); old(); await late; assert.equal(local.map.get('hikary-session'), 'new'); assert.deepEqual(events, ['hikary-login']);
+});
+// The page's own loadLongforms with the screen taken away: what is on screen (longforms), when, and what is kept.
+function longPage({ kept = null, answers }) {
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8'); const body = app.slice(app.indexOf('  async function loadLongforms('), app.indexOf('  const LONG_FILTERS'));
+  const asked = [], saved = [], drawn = [];
+  const api = { keptLongforms: () => kept, keepLongforms: data => saved.push(data), request: async (action, payload) => { asked.push(payload); const answer = await answers.shift(); if (answer instanceof Error) throw answer; return answer; } };
+  const page = new Function('HikaryApi', 'drawn', `let longforms = [], longDriveError = '', longCheckedAt = '', longCall = 0, longLoaded = false, longLoading = false, longLoadError = '', longKept = false, longLater = Infinity, longYoutube, loadedAt = 1, view = '', ep = null;
+    ${/const freshLongs = .*\n/.exec(app)[0]} const look = () => ({ eps: longforms.map(one => one.ep), fresh: freshLongs().map(one => one.ep), kept: longKept, error: longLoadError });
+    const renderLong = () => drawn.push(look()), renderDashboard = () => {}, renderCalendar = () => {}, renderEp = () => {};
+    ${body}; return { loadLongforms, look };`)(api, drawn);
+  return { ...page, asked, saved, drawn };
+}
+test('v3.20.0 롱폼 목록은 지난번 것을 바로 보여 주고 새 답으로 바꾼다 — 「할 일」 · 캘린더는 새 답만 쓰고, 실패하면 지난 목록을 두고 알린다', async () => {
+  const old = { episodes: [{ ep: 12 }] }, now = { episodes: [{ ep: 13 }, { ep: 12 }] };
+  let page = longPage({ kept: old, answers: [now] }); const loading = page.loadLongforms();
+  assert.deepEqual(page.drawn, [{ eps: [12], fresh: [], kept: true, error: '' }], '답이 오기 전에 이미 보여요'); await loading;
+  assert.deepEqual(page.look(), { eps: [13, 12], fresh: [13, 12], kept: false, error: '' }); assert.deepEqual(page.saved, [now]);
+  page = longPage({ kept: old, answers: [new Error('응답 시간이 초과됐어요.'), now] }); await assert.rejects(page.loadLongforms());
+  assert.deepEqual(page.drawn.at(-1), { eps: [12], fresh: [], kept: true, error: '응답 시간이 초과됐어요.' }); assert.equal(page.saved.length, 0);
+  await page.loadLongforms(); assert.deepEqual(page.look(), { eps: [13, 12], fresh: [13, 12], kept: false, error: '' }, '다시 읽으면 알림이 사라져요');
+  page = longPage({ answers: [{ ...now, driveError: '드라이브를 읽지 못했어요.' }] }); await page.loadLongforms(); assert.equal(page.saved.length, 0, '드라이브를 못 읽은 목록으로 좋은 목록을 덮지 않아요');
+});
+test('v3.20.0 서버가 아직 못 읽은 공개 편이 있으면 줄어드는 동안만 이어서 묻는다', async () => {
+  const left = later => ({ episodes: [], later }); const settle = () => new Promise(done => setTimeout(done, 5));
+  let page = longPage({ answers: [left(5), left(3), left(0)] }); await page.loadLongforms(true); await settle(); assert.deepEqual(page.asked.map(one => !!one.refresh), [true, false, false], '이어 묻는 것은 ↻가 아니에요');
+  page = longPage({ answers: [left(5), left(5), left(4)] }); await page.loadLongforms(); await settle(); assert.equal(page.asked.length, 2, '안 줄면 멈춰요');
+  page = longPage({ answers: [{ episodes: [] }] }); await page.loadLongforms(); await settle(); assert.equal(page.asked.length, 1, '예전 서버(2.32.0)는 later가 없어요');
 });
 test('v3.12.0 등록 도구 longform:칸=값을 한국어 칸 이름으로 받고(대본컨펌 → 대본 컨펌), 썸네일은 hikary/longform/EP03에 올려 저장한다', async () => {
   const { longformChanges, longformThumb } = await import('../tools/register.mjs');
