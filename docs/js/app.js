@@ -118,8 +118,9 @@
     busy = true; notice('처리 중입니다…', false, true);
     const button = pressed && Date.now() - pressedAt < 1000 && document.contains(pressed) ? pressed : null;
     button?.classList.add('spinning');
-    // Lock every control so a slow response cannot race a second click.
-    const controls = [...document.querySelectorAll('button,input,textarea,select')];
+    // Lock every control so a slow response cannot race a second click. v3.20.1: not the 숏폼 · 롱폼 tabs and the 롱폼 chips (they only
+    // change the view), nor what was locked already — that stays locked when the work ends.
+    const controls = [...document.querySelectorAll('button,input,textarea,select')].filter(control => !control.disabled && !control.closest('#contentTabs,#longFilters'));
     controls.forEach(control => { control.disabled = true; });
     try { await work(); } catch (error) {
       // An open dialog covers the page notice, so speak up in front of it.

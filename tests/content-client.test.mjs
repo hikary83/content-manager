@@ -221,7 +221,7 @@ test('v3.12.0 화면: 콘텐츠에 숏폼 | 롱폼 탭, 롱폼 목록, 편 페�
   for (const id of ['contentTabs', 'shortBox', 'shortTools', 'longBox', 'longFilters', 'longforms', 'longFoot', 'longCount', 'longDot', 'longAt', 'longRefresh', 'longError',
     'longformView', 'epRefresh', 'epDrive', 'epMeta', 'epTitle', 'epLine', 'epTabs', 'epTalk', 'epFiles', 'epInfo']) assert.ok(html.includes(`id="${id}"`), id);
   assert.match(html, /data-ctab="short"[^>]*>숏폼<\/button><button[^>]*data-ctab="long"[^>]*>롱폼/, '탭 이름은 HIKARY님 말 그대로');
-  assert.match(html, /<script src="js\/md\.js\?v=3\.20\.0"><\/script><script src="js\/app\.js\?v=3\.20\.0">/);
+  assert.match(html, /<script src="js\/md\.js\?v=3\.20\.1"><\/script><script src="js\/app\.js\?v=3\.20\.1">/);
   assert.equal((html.match(/<nav id="tabsBar"[\s\S]*?<\/nav>/)[0].match(/data-view=/g) || []).length, 4);
   assert.ok(html.includes('class="ep-back" href="#longform"'), '편 페이지의 ‹ 롱폼은 롱폼 탭으로');
   // HIKARY님: "동그라미 뱃지가 찌그러져있어" — the status dot is a fixed square box with round corners that never stretches.
@@ -324,6 +324,14 @@ test('v3.20.0 옛 세션으로 보낸 읽기가 늦게 거절돼도 새 로그�
   vm.runInContext(code, context); const api = window.HikaryApi;
   const late = assert.rejects(api.request('longforms'), error => error.auth === true); await assert.rejects(api.request('status')); assert.deepEqual(events, ['hikary-login']);
   await api.login('a', 'b', true); old(); await late; assert.equal(local.map.get('hikary-session'), 'new'); assert.deepEqual(events, ['hikary-login']);
+});
+test('v3.20.1 일하는 동안 숏폼 · 롱폼 탭과 롱폼 칩은 눌리고 나머지는 잠기며, 끝나면 그때 잠근 것만 풀린다', async () => {
+  const app = fs.readFileSync(new URL('../docs/js/app.js', import.meta.url), 'utf8'); const body = app.slice(app.indexOf('  async function task('), app.indexOf("  window.addEventListener('beforeunload'"));
+  const control = (box, disabled = false) => ({ disabled, closest: list => list.split(',').includes(box) ? {} : null });
+  const all = { tab: control('#contentTabs'), chip: control('#longFilters'), save: control('#detailForm'), input: control('#search'), off: control('#publishPlaces', true) };
+  const look = () => Object.keys(all).filter(name => all[name].disabled);
+  const task = new Function('document', 'notice', 'alert', `let busy = false, pressed = null, pressedAt = 0; ${body}; return task;`)({ querySelectorAll: () => Object.values(all), querySelector: () => null, contains: () => false }, () => {}, () => {});
+  for (const fails of [false, true]) { let during; await task(async () => { during = look(); if (fails) throw new Error('실패'); }); assert.deepEqual(during, ['save', 'input', 'off']); assert.deepEqual(look(), ['off']); }
 });
 // The page's own loadLongforms with the screen taken away: what is on screen (longforms), when, and what is kept.
 function longPage({ kept = null, answers }) {
